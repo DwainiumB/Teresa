@@ -22,7 +22,7 @@ Teresa was called Kinoko CPU brute-forcer up to version 0.1.0. That beam search 
 
 ## Quick start
 
-1. Download `Teresa-win64.zip` from the [Releases page](https://github.com/DwainiumB/kinoko-bruteforce/releases) and
+1. Download `Teresa-win64.zip` from the [Releases page](https://github.com/DwainiumB/Teresa/releases) and
    unzip the whole folder somewhere you can write to.
 2. Double-click `Teresa.exe`. It is not signed, so Windows may warn you the first time: choose More info, then Run
    anyway.
