@@ -5,6 +5,7 @@
     python section_search.py GHOST.rkg --from 5843 --to 6063        a section in the middle of the race
     python section_search.py GHOST.rkg --from 5843 --to 6063 --carry     ... and take the lead on to the finish
     python section_search.py GHOST.rkg --walk 6113                  from the ending back to frame 6113, step by step
+    python section_search.py GHOST.rkg --lap 2 --last 130           the last 130 frames of lap 2, scored on that lap's time
     python section_search.py --resume RUN_FOLDER                    go on from the best ghost of an earlier run
 
 Frames are numbered like in the web viewer, with the intro and countdown: GO is frame 413. Inside this file, and in
@@ -26,8 +27,9 @@ from pathlib import Path
 import numpy as np
 
 from cpu_beam import DSI, FLI, HSI, MI, MTI, PXI, PYI, PZI, QXI, SI, STAGE, TIMER, clock, fwd, raw_block
+from checkpoints import STRIDE
 from continuous import atomic, save_best
-from cpu_engine import CpuEngine, default_workers
+from cpu_engine import CpuEngine, default_workers, replay_engine
 from gamefiles import HERE
 from names import ghost_name
 from refine import best_name, verify
@@ -147,10 +149,34 @@ def pos(x):
     return np.maximum(x, 0)
 
 
+EVENT, COMPLETION = 18, 14
+
+
+def lap_starts(rows, lap, line):
+    """Race time at which each run enters a lap (2 or 3), and its row. nan and 0 if it never does within these rows.
+
+    The exact time from the worker when the line is crossed the normal way. Entered from the side, as ultra shortcuts do,
+    the lap has no exact time, so it is the whole millisecond the game gives it (MapdataCheckPoint::getEntryOffsetMs)."""
+    n = np.arange(len(rows))
+    on = np.floor(rows[:, :, COMPLETION]) >= lap
+    f = on.argmax(1)
+    ok = on.any(1) & (f >= 2)
+    f = np.where(ok, f, 2)
+    left, right = line.astype(float)
+    way = np.array([right[1] - left[1], left[0] - right[0]])
+    before, now = (((rows[n, f - k][:, [PXI, PZI]] - (left + right) / 2) @ way) for k in (2, 1))
+    step = (now - before) / P
+    ms = np.where(before + step >= 0, 1, np.where(step > 0, np.clip(np.ceil(-before / np.where(step > 0, step, 1)), 1, 17), 17))
+    exact = rows[n, f, EVENT] == lap * STRIDE + 1
+    return np.where(ok, np.where(exact, rows[n, f, EXACT], rows[n, f, TIMER] + ms), np.nan), np.where(ok, f, 0)
+
+
 class Race:
     """The reference ghost, its trajectory, and the workers."""
 
-    def __init__(self, ghost, workers, pop, rows=MAX_ROWS):
+    def __init__(self, ghost, workers, pop, rows=MAX_ROWS, lap=None, show=False):
+        """lap: None = the race time counts. 1 to 3 = that lap's time counts, 0 = the ghost's fastest lap. show: only for a
+        look at the ghost, so one that completes a lap but not the race is fine too."""
         self.head = parse_rkg(ghost.read_bytes())
         if self.head["laps"] != 3 or self.head["driftAuto"] or not self.head["timeMs"]:
             raise ValueError("Use a completed manual-drift three-lap ghost")
@@ -163,18 +189,47 @@ class Race:
         try:
             self.ref = self.play(self.inputs)
             done = np.flatnonzero(self.ref[:, STAGE] >= 4)
-            if not len(done):
-                raise ValueError("The ghost does not finish in Kinoko")
-            self.finish = int(done[0])                       # frame where the race logic reports the finish
-            self.exact = float(self.ref[self.finish, EXACT])
-            if math.ceil(self.exact) != self.head["timeMs"]:
-                raise ValueError(f"Header says {self.head['timeMs']} ms, Kinoko gives {self.exact}")
+            self.finished = bool(len(done))
+            self.lap, self.start_row, self.start_ms = lap, GO, 0
+            self.laps = self.lap_times(self.ref)             # lap -> (row and time it starts, row and time it ends)
+            if self.finished:
+                self.finish = int(done[0])                   # frame where the race logic reports the finish
+                self.exact = float(self.ref[self.finish, EXACT])
+                if math.ceil(self.exact) != self.head["timeMs"] and lap is None:
+                    raise ValueError(f"Header says {self.head['timeMs']} ms, Kinoko gives {self.exact}")
+            elif not self.laps:
+                raise ValueError("The ghost does not complete a lap in Kinoko")
+            elif lap is None and not show:
+                raise ValueError("The ghost does not finish the race in Kinoko. Only its laps can be searched: use Fastest lap (--lap)")
+            if lap is not None:
+                self.lap = lap or min(self.laps, key=lambda n: self.laps[n][3] - math.ceil(self.laps[n][1]))
+                if self.lap not in self.laps:
+                    raise ValueError(f"The ghost does not complete lap {self.lap} in Kinoko")
+            if lap is not None or not self.finished:
+                self.start_row, start, self.finish, self.exact = self.laps[self.lap or max(self.laps)]
+                self.start_ms = math.ceil(start)
+                self.exact -= self.start_ms
+            self.end_ms = self.exact + self.start_ms         # race time at which the scored part ends
             self.lines = self.eng.checkpoint_lines()
             self.last_cp = self.before_finish()
             self.eng.make_slots(4)
         except BaseException:
             self.eng.close()
             raise
+
+    def lap_times(self, rows):
+        """The completed laps of one run. The game rounds both ends of a lap up to a millisecond and shows the difference."""
+        marks, laps = [(GO, 0.)], {}
+        for lap in (2, 3):
+            t, row = lap_starts(rows[None], lap, self.eng.finish_line)
+            if np.isfinite(t[0]):
+                marks.append((int(row[0]), float(t[0])))
+        done = np.flatnonzero(rows[:, STAGE] >= 4)
+        if len(done) and rows[done[0], EXACT]:
+            marks.append((int(done[0]), float(rows[done[0], EXACT])))
+        for lap, (a, b) in enumerate(zip(marks, marks[1:]), 1):
+            laps[lap] = (*a, *b)
+        return laps
 
     def before_finish(self):
         """The checkpoint area a run must be in on the row before the line: the nearest one that leads to the
@@ -202,8 +257,11 @@ class Race:
         return self.eng.rows[:n].copy()
 
     def result(self, line):
-        """Exact finish in ms and its frame, None if the line does not finish."""
+        """Exact finish in ms and its frame, None if the line does not finish. In a lap search: the same for the lap."""
         rows = self.play(line)
+        if self.lap:
+            _, start, row, end = self.lap_times(rows).get(self.lap, (0, 0, None, None))
+            return (end - math.ceil(start), row) if row else (None, None)
         done = np.flatnonzero(rows[:, STAGE] >= 4)
         if not len(done) or not rows[done[0], EXACT]:
             return None, None
@@ -264,7 +322,8 @@ class Finish:
         k = race.finish
         d = (race.ref[k - 2:k, [PXI, PZI]] - self.mid) @ self.dir
         self.timer = race.ref[:, TIMER].copy()
-        self.timer[k:] = race.exact + d[0] / (d[1] - d[0]) * P + np.arange(len(self.timer) - k) * P
+        if race.ref[k, STAGE] >= 4:
+            self.timer[k:] = race.end_ms + d[0] / (d[1] - d[0]) * P + np.arange(len(self.timer) - k) * P
         # The two sides of the last checkpoint's area (MapdataCheckPoint::checkSector), as inward normals.
         l0, r0 = race.lines[race.last_cp].astype(float)
         p0, p1 = left - l0, right - r0
@@ -321,6 +380,36 @@ class Finish:
         # Looks right but did not count (another rule failed): keep it behind everything explained.
         value = np.where((cost >= BAD) & (lost == 0) & (miss + low <= 0), BAD * 1.1, value)
         return np.where(cost < BAD, cost, value)
+
+
+class Lap(Finish):
+    """Time of one lap. A search that begins before the lap also sees how late each run starts it."""
+    LAST = 45                                                 # rows that hold the end of the lap
+
+    def __init__(self, race, soft, explore_soft, first):
+        super().__init__(race, soft, explore_soft)
+        self.moves = race.lap > 1 and first <= race.start_row - 3
+        self.tail = 10 ** 9 if self.moves else self.LAST      # every row, or only the last ones
+
+    def start(self, rows):
+        if not self.moves:
+            return np.full(len(rows), float(self.race.start_ms))
+        return np.ceil(lap_starts(rows[:, :-self.LAST], self.race.lap, self.race.eng.finish_line)[0])
+
+    def cost(self, rows):
+        start, last = self.start(rows), rows[:, -self.LAST:]
+        if self.race.lap == 3:
+            cost = super().cost(last)
+        else:
+            t, _ = lap_starts(last, self.race.lap + 1, self.race.eng.finish_line)
+            d = (last[:, :, [PXI, PZI]] - self.mid) @ self.dir
+            cost = np.where(np.isfinite(t), t, BAD + np.nan_to_num(np.abs(d).min(1), nan=1e5))
+        return np.where(np.isfinite(start) & (cost < BAD), cost - np.nan_to_num(start), np.maximum(cost, BAD))
+
+    def estimate(self, rows):
+        start = self.start(rows)
+        t, miss, low, lost = super().estimate(rows[:, -self.LAST:])
+        return t - np.nan_to_num(start), miss, low, np.where(np.isfinite(start), lost, BAD * 1.2)
 
 
 class Gate:
@@ -559,7 +648,7 @@ class Search:
         t0 = improved = beat = offered = control.now()
         waiting = False
         gen = runs = 0
-        self.say(f"{title or 'search'}: frames {start + FRAME}-{'finish' if isinstance(goal, Finish) else goal.row + FRAME}, {N} runs of {F} frames per "
+        self.say(f"{title or 'search'}: frames {start + FRAME}-{'the end of the lap' if race.lap else 'finish' if isinstance(goal, Finish) else goal.row + FRAME}, {N} runs of {F} frames per "
                  f"generation, {a.islands} islands ({len([k for k in soft if k < a.islands - explore])} soft, {explore} exploring), "
                  f"{'items fixed' if lock else 'items free'}, at most {minutes:g} min, stops after {flat:g} min without a gain")
         fixed = to_raw(base[B + 1:end + 1])
@@ -569,6 +658,8 @@ class Search:
             jobs_in[:, W:] = fixed
             j = race.eng.jobs(N)
             j["parent"], j["dest"], j["frames"] = 0, -1, F
+            if race.lap:
+                j["probe"] = 2                                # exact lap crossings
             j["in_ofs"] = j["row_ofs"] = np.arange(N) * F
             race.eng.run(N, batch=16)
             whole = race.eng.rows[:N * F].reshape(N, F, -1)
@@ -681,6 +772,29 @@ class Search:
         return f"{goal.base - x:+.3f} ms" + (f" of {goal.n * P:.2f} possible" if isinstance(goal, Early) else "")
 
 
+def with_laps(data, laps):
+    """An .rkg with its completed laps in the header. The others read 99:59.999, as in other unfinished ghosts."""
+    data = bytearray(data)
+    for lap in (1, 2, 3):
+        ms = math.ceil(laps[lap][3]) - math.ceil(laps[lap][1]) if lap in laps else 99 * 60000 + 59999
+        data[0x0E + 3 * lap:0x11 + 3 * lap] = ((ms // 60000) << 17 | (ms // 1000 % 60) << 10 | ms % 1000).to_bytes(3, "big")
+    return bytes(data)
+
+
+def verify_lap(path, race, expected):
+    """Like refine.verify: a fresh worker replays the saved file, and the lap must take exactly as long."""
+    *combo, frames = decode_rkg(str(path))
+    raw = raw_block(list(frames) + [(0, 0, 0., 0.)] * 20)
+    with replay_engine(*combo, len(raw) + 16, reusable=False) as eng:
+        eng.inputs[:len(raw)] = raw
+        j = eng.jobs(1)
+        j["parent"], j["dest"], j["frames"], j["probe"] = -1, -1, len(raw), 2
+        eng.run(1)
+        _, start, row, end = race.lap_times(eng.rows[:len(raw)]).get(race.lap, (0, 0, None, None))
+    if not row or end - math.ceil(start) != expected:
+        raise ValueError(f"{path} lap {race.lap} takes {end - math.ceil(start) if row else 'forever'}, expected {expected}")
+
+
 class Session:
     """Keeps the best verified ghost, and runs the plans."""
 
@@ -702,7 +816,9 @@ class Session:
         self.control.stage, self.control.note = stage, text
         self.control.status()
 
-    def finish_goal(self):
+    def finish_goal(self, start):
+        if self.race.lap:
+            return Lap(self.race, self.a.soft, self.a.explore_soft, GO + start)
         return Finish(self.race, self.a.soft, self.a.explore_soft)
 
     def offer(self, line, why=None):
@@ -713,11 +829,22 @@ class Session:
         ms = math.ceil(exact)
         why = why or self.control.stage
         path = self.out / best_name(ms, exact)
+        if self.race.lap:                                     # the ghost's own inputs go on after the lap
+            line = np.concatenate([line, self.race.inputs[len(line):]])
+            end = len(self.race.inputs) - 41
+            rows = self.race.play(line)
+            done = np.flatnonzero(rows[:, STAGE] >= 4)
+            end = int(done[0]) if len(done) else end
         raw = to_raw(line[:end + 1])
         sticks = raw[:, 1:3].copy().view(np.float32)
-        path.write_bytes(encode_rkg(*self.race.combo, [(int(b), int(t), float(x), float(y)) for (b, t), (x, y)
-                                                     in zip(raw[:, [0, 3]], sticks)], ms))
-        verify(path, ms, exact)
+        frames = [(int(b), int(t), float(x), float(y)) for (b, t), (x, y) in zip(raw[:, [0, 3]], sticks)]
+        if self.race.lap:
+            total = math.ceil(rows[end, EXACT]) if len(done) else self.race.head["timeMs"]
+            path.write_bytes(with_laps(encode_rkg(*self.race.combo, frames, total), self.race.lap_times(rows)))
+            verify_lap(path, self.race, exact)
+        else:
+            path.write_bytes(encode_rkg(*self.race.combo, frames, ms))
+            verify(path, ms, exact)
         self.best, self.line, self.saved = exact, line.copy(), path
         data = path.read_bytes()
         save_best(self.out, data)
@@ -816,8 +943,10 @@ class Session:
 
     def ending(self, start, line=None, title="ending"):
         line, before = self.line if line is None else line, self.best
-        self.note(title.split(",")[0], f"Searching from frame {start + FRAME} to the finish.")
-        new, _ = self.s.search(line, start, self.finish_goal(), seeds=[self.line] if line is not self.line else [], title=title,
+        if self.race.lap and self.race.start_row - 3 < GO + start < self.race.start_row:
+            start = self.race.start_row - GO                  # too late to change the crossing that starts the lap
+        self.note(title.split(",")[0], f"Searching from frame {start + FRAME} to the {'end of lap %d' % self.race.lap if self.race.lap else 'finish'}.")
+        new, _ = self.s.search(line, start, self.finish_goal(start), seeds=[self.line] if line is not self.line else [], title=title,
                                lock_items=self.a.lock_items or None, seed=self.next_seed())
         self.offer(new)
         return before - self.best
@@ -846,16 +975,19 @@ def landmarks(race):
 
 
 def overview(race):
-    lap = np.floor(race.ref[GO:race.finish, 14])
     lands, items = landmarks(race)
-    return dict(go=FRAME, finish=race.finish - GO + FRAME, laps=[int(np.flatnonzero(lap >= n)[0]) + FRAME for n in (2, 3) if (lap >= n).any()],
+    return dict(go=FRAME, finish=race.finish - GO + FRAME, laps=[race.laps[n][2] - GO + FRAME for n in (1, 2) if n in race.laps and race.laps[n][2] < race.finish],
                 speed=[round(float(x), 1) for x in race.ref[GO:race.finish, SI]], quality="".join(map(str, race.gates())),
-                landings=[n + FRAME for n in lands], items=[n + FRAME for n in items])
+                landings=[n + FRAME for n in lands], items=[n + FRAME for n in items], finished=race.finished,
+                lap_ends=[race.laps[n][2] - GO + FRAME for n in sorted(race.laps)],
+                lap_ms=[race.laps[n][3] - math.ceil(race.laps[n][1]) for n in sorted(race.laps)])
 
 
 def list_rows(race):
     q = race.gates()
-    print(f"GO on frame {FRAME}, finish on frame {race.finish - GO + FRAME}. Good frames are on the ground, straight, not in a hop, drift or boost.")
+    print(f"GO on frame {FRAME}, {'finish' if race.finished else 'last completed lap ends'} on frame {race.finish - GO + FRAME}. Good frames are on the ground, straight, not in a hop, drift or boost.")
+    for n, (_, start, row, end) in sorted(race.laps.items()):
+        print(f"Lap {n}: {clock(math.ceil(end) - math.ceil(start))}, ends on frame {row - GO + FRAME}")
     names = {3: "good", 2: "usable (boost running)"}
     r = 0
     while r < len(q):
@@ -878,6 +1010,8 @@ def options(argv=None):
     ap.add_argument("--to", default="finish", help="frame where the section ends, or finish (default)")
     ap.add_argument("--last", type=int, help="search the last N frames, scored on the finish")
     ap.add_argument("--walk", type=int, metavar="FRAME", help="start at the ending and work back to this frame")
+    ap.add_argument("--lap", type=int, choices=(0, 1, 2, 3), help="with --last, --from or --walk: score this lap's time instead of the race time "
+                    "(a flap). 0 = the ghost's fastest lap. The ghost does not have to finish the race")
     ap.add_argument("--carry", action="store_true", help="after a section: carry its lead to the finish")
     ap.add_argument("--list", action="store_true", help="show good frames for sections and stop")
     ap.add_argument("--json", action="store_true", help="--list: everything about the race as JSON, for the desktop app")
@@ -935,6 +1069,9 @@ def options(argv=None):
         ap.error("Choose one of --from, --last and --walk (or --list)")
     if a.stop is not None and (a.start is None or a.stop <= a.start):
         ap.error("--to needs --from, and a later frame")
+    a.lap = getattr(a, "lap", None)                           # runs saved before this option have none
+    if a.lap is not None and a.stop is not None:
+        ap.error("--lap searches to the end of the lap: leave out --to")
     if a.carry and a.stop is None:
         ap.error("--carry needs --from and --to FRAME")
     if a.focus and (len(a.focus) != 2 or a.focus[0] >= a.focus[1]):
@@ -969,7 +1106,7 @@ def resumed(a):
 
 
 def plan_name(a):
-    return "walk back" if a.walk is not None else "section" if a.stop is not None else "ending"
+    return "fastest lap" if a.lap is not None else "walk back" if a.walk is not None else "section" if a.stop is not None else "ending"
 
 
 def main(argv=None):
@@ -983,14 +1120,17 @@ def main(argv=None):
     try:
         signal.signal(signal.SIGINT, lambda *_: setattr(control, "halted", True))
         CpuEngine.budget = control
-        race = Race(a.ghost.resolve(), a.workers, a.pop, 0 if a.list else MAX_ROWS)
+        race = Race(a.ghost.resolve(), a.workers, a.pop, 0 if a.list else MAX_ROWS, a.lap, a.list)
+        if a.lap is not None:
+            a.lap = race.lap
+            a.settings.update(lap=race.lap)                    # a resumed run stays on the same lap
         if a.list:
-            print(json.dumps(dict(overview(race), exact_ms=race.exact))) if a.json else list_rows(race)
+            print(json.dumps(dict(overview(race), exact_ms=race.exact if race.finished else None))) if a.json else list_rows(race)
             return 0
         last = race.finish - GO
         for name in ("start", "walk"):
             if getattr(a, name) is not None and not 10 <= getattr(a, name) <= last - 10:
-                raise ValueError(f"Frames must be between {FRAME + 10} and {FRAME + last - 10}. GO is frame {FRAME}, the finish is frame {FRAME + last}")
+                raise ValueError(f"Frames must be between {FRAME + 10} and {FRAME + last - 10}. GO is frame {FRAME}, the {'lap ends' if race.lap else 'finish is'} {'on ' if race.lap else ''}frame {FRAME + last}")
         if a.last is not None:
             if not 10 <= a.last <= last - 10:
                 raise ValueError(f"The last frames must be between 10 and {last - 10}")
@@ -1008,7 +1148,7 @@ def main(argv=None):
             data = a.ghost.read_bytes()
             (out / "input.rkg").write_bytes(data)
             state = dict(version=1, kind="section", strategy=plan_name(a), settings=a.settings, options=dict(workers=a.workers, seed=a.seed),
-                         history=[dict(file="input.rkg", ms=race.head["timeMs"], exact_ms=race.exact, sha256=sha256(data).hexdigest(),
+                         history=[dict(file="input.rkg", ms=math.ceil(race.exact), exact_ms=race.exact, sha256=sha256(data).hexdigest(),
                                        stage="input", seconds=0)])
         lock = (out / ".session.lock").open("a+b")
         lock.seek(0)
@@ -1024,7 +1164,7 @@ def main(argv=None):
             log.write(text + "\n")
             log.flush()
 
-        say(f"{a.ghost.name}: {clock(race.head['timeMs'])}, exact {race.exact:.4f}, finish on frame {last + FRAME}. Output: {out}")
+        say(f"{a.ghost.name}: {'lap %d in ' % race.lap if race.lap else ''}{clock(math.ceil(race.exact))}, exact {race.exact:.4f}, {'ends' if race.lap else 'finish'} on frame {last + FRAME}. Output: {out}")
         s = Session(race, a, out, say, control, state)
         s.checkpoint()
         if a.line:
@@ -1056,7 +1196,7 @@ def main(argv=None):
                       runs=s.s.runs, frames=control.frames)
         (out / "result.json").write_text(json.dumps(result, indent=2))
         say(f"DONE in {control.now() / 60:.1f} min, {s.s.runs:,} runs. " + (f"{clock(math.ceil(first))} -> {clock(math.ceil(s.best))}, {first - s.best:.4f} ms saved: "
-            f"{out / ghost_name(race.head, 'best')} (Kinoko only)" if s.best < first else "No faster finish." + (" The lead is in line-*.npy; use --carry to take it on." if a.stop and not a.carry else "")))
+            f"{out / ghost_name(race.head, 'best')} (Kinoko only)" if s.best < first else ("No faster lap." if race.lap else "No faster finish.") + (" The lead is in line-*.npy; use --carry to take it on." if a.stop and not a.carry else "")))
         return 0
     finally:
         CpuEngine.budget = None

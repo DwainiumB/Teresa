@@ -15,6 +15,9 @@ Open the folder with `teresa-search.exe`, type `cmd` in the address bar and pres
     teresa-search section GHOST.rkg --from 5843 --to 6063                 a section in the middle
     teresa-search section GHOST.rkg --from 5843 --to 6063 --carry         ... and take its lead to the finish
     teresa-search section GHOST.rkg --walk 6113 --minutes 10              ending first, then further back step by step
+    teresa-search section GHOST.rkg --lap 2 --last 130                    a flap: lap 2's own time (--lap 0 = the fastest lap)
+
+`--lap` also takes ghosts that complete the lap but not the race.
 
 Start with the ending. It is the only place where every gain counts directly. Give it 10 to 20 minutes and more than one
 `--seed`: short runs depend a lot on luck. Then use `--walk`, then single sections with `--carry`.
@@ -76,4 +79,4 @@ For comparison, the recovery mode saved at most 4.17 ms on the same ghost in 20 
 - `--carry` works, but keeps only part of a lead with short searches. Give it several minutes per search, and expect trouble at wall tricks.
 - `--focus`, `--loose`, `--push`, and `--walk` are ported or combined from tools that worked, but were not benchmarked here.
 - A lead under one frame in the middle of the race usually does not reach the finish. The tool says so instead of hiding it.
-- Three-lap manual ghosts only. Lap splits and Mii data in saved ghosts are blank, as with the other modes.
+- Three-lap manual ghosts only. Mii data in saved ghosts is blank, as with the other modes, and so are lap splits except with `--lap`.

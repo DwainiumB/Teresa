@@ -2,6 +2,7 @@
 import ctypes
 from datetime import datetime
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -46,7 +47,10 @@ GOALS = {
                 ('from_row', 'to_row'), ('minutes', 'pop', 'focus')),
     'Walk back': ('Ending first, then further and further back to the frame you choose.',
                   ('walk_row',), ('minutes', 'pop')),
+    'Fastest lap': ('Deep search for one lap\'s time (a flap), not the race time. The ghost does not have to finish the race.',
+                    ('lap', 'lap_rows'), ('minutes', 'pop')),
 }
+LAPS = ('Fastest', 'Lap 1', 'Lap 2', 'Lap 3')
 SECTION = {k: v[1] + v[2] for k, v in GOALS.items() if k != 'Whole race'}
 TIPS = dict(
     strategy='Adaptive gives more time to whatever is finding gains.\nAuto repeats Beam, Refine and Recovery. The others repeat one method.',
@@ -55,6 +59,8 @@ TIPS = dict(
     from_row='First frame that may change, numbered like in the web viewer: GO is 413.\nYou can also drag across the timeline.',
     to_row='Where the section ends. The grey strip under the speed line is steady ground, the best place to end.\nThe finish works too.\nThe search moves the end to a steadier frame nearby when it needs to.',
     walk_row='How far back to go, numbered like in the web viewer: GO is 413.\nYou can also click the timeline.',
+    lap='The lap whose time counts. Fastest takes the quickest lap of the ghost.',
+    lap_rows='How many frames before the end of the lap may change. You can also click the timeline.\nGo back past the start of the lap to improve how it begins as well.',
     workers='Processor cores to use. Fewer keeps the computer free for other things.',
     seed='Another number gives other random tries. Worth changing when a search finds little.',
     beam='States kept at each step of a Beam search.', samples='Edits tried per window.',
@@ -553,7 +559,8 @@ class Desktop:
         self.values['strategy'] = tk.StringVar(value='Ending')
         self.method = 'Adaptive'
         for args in (('strategy', 'Method', None, METHODS), ('last_rows', 'Frames before the finish', 130), ('from_row', 'From frame', ''),
-                     ('to_row', 'To frame', ''), ('walk_row', 'Back to frame', '')):
+                     ('to_row', 'To frame', ''), ('walk_row', 'Back to frame', ''),
+                     ('lap', 'Lap', LAPS[0], list(LAPS)), ('lap_rows', 'Frames before its end', 130)):
             self.field(self.main_fields, *args)
         self.field(self.main_fields, 'seconds', 'Time limit (0 = none)', 0)
         for args in (('workers', 'Processor cores', default_workers()), ('seed', 'Random seed', 0), ('minutes', 'Minutes per search', 10),
@@ -561,8 +568,9 @@ class Desktop:
                      ('samples', 'Edits per window', 12), ('limit', 'Recovery limit', 8), ('dedup', 'Beam selection', 'Diverse', ['Diverse', 'Legacy']),
                      ('wide', 'Recovery search', 'Standard', ['Standard', 'Wide'])):
             self.field(self.more_fields, *args)
-        self.values['strategy'].trace_add('write', lambda *_: self.layout())
-        for key in ('last_rows', 'from_row', 'to_row', 'walk_row'):
+        self.values['strategy'].trace_add('write', lambda *_: (self.layout(), hasattr(self, 'stats') and self.render(False)))
+        self.values['lap'].trace_add('write', lambda *_: hasattr(self, 'stats') and self.render(False))
+        for key in ('last_rows', 'from_row', 'to_row', 'walk_row', 'lap', 'lap_rows'):
             self.values[key].trace_add('write', lambda *_: self.show_region())
 
     def field(self, parent, key, title, default, choices=None):
@@ -698,6 +706,14 @@ class Desktop:
         """A section ending this late is searched to the finish, scored on the real time."""
         return row >= finish - 40
 
+    def chosen_lap(self):
+        """(lap number, its last frame, its exact ms) for Fastest lap. None if the ghost does not complete that lap."""
+        data = self.timeline.data
+        times = data['lap_ms'] if data else []
+        choice = LAPS.index(self.values['lap'].get()) if self.values['lap'].get() in LAPS else 0
+        n = choice or (times.index(min(times)) + 1 if times else 0)
+        return (n, data['lap_ends'][n - 1], times[n - 1]) if 0 < n <= len(times) else None
+
     def region(self, finish):
         """(first row, last row) the settings point at, None if they are not complete."""
         def get(key):
@@ -706,6 +722,10 @@ class Desktop:
             except ValueError:
                 return None
         goal = self.goal()
+        if goal == 'Fastest lap':
+            lap = self.chosen_lap()
+            a, b = (lap[1] - (get('lap_rows') or lap[1]), lap[1]) if lap else (None, None)
+            return (a, b) if a is not None and FRAME <= a < b else None
         a, b = dict(zip(GOALS, ((FRAME, finish), (finish - (get('last_rows') or finish), finish), (get('from_row'), get('to_row')),
                                 (get('walk_row'), finish))))[goal]
         if goal == 'Ending' and self.locked and self.metrics.get('first_row'):
@@ -718,6 +738,12 @@ class Desktop:
         if not self.timeline.data:
             return ''
         found, goal = self.region(self.timeline.data['finish']), self.goal()
+        if goal == 'Fastest lap':
+            lap = self.chosen_lap()
+            if not lap:
+                return 'The ghost does not complete this lap'
+            text = f'Lap {lap[0]}, {clock(math.ceil(lap[2]))}'
+            return text + (f': frames {found[0]} to the end of the lap at {found[1]} ({(found[1] - found[0]) / 59.94:.1f} s)' if found else '')
         if found:
             size = f'Frames {found[0]} to ' + ('the finish' if found[1] == self.timeline.data['finish'] else str(found[1])) + f' ({(found[1] - found[0]) / 59.94:.1f} s)'
             return 'Whole race' if goal == 'Whole race' else size
@@ -734,7 +760,11 @@ class Desktop:
     def pick(self, a, b):
         """A click or drag on the timeline."""
         end, goal = self.timeline.data['finish'], self.goal()
-        if goal == 'Ending':
+        if goal == 'Fastest lap':
+            lap = self.chosen_lap()
+            if lap:
+                self.values['lap_rows'].set(str(min(max(lap[1] - a, 10), lap[1] - FRAME - 10)))
+        elif goal == 'Ending':
             self.values['last_rows'].set(str(min(max(end - a, 10), end - FRAME - 10)))
         elif goal == 'Walk back':
             self.values['walk_row'].set(str(min(max(a, FRAME + 10), end - 10)))
@@ -750,7 +780,14 @@ class Desktop:
         cmd = ['--workers', self.number('workers', 'Processor cores', 1, max(64, os.cpu_count() or 1)),
                '--seed', self.number('seed', 'Random seed', 0, 2147483647), '--minutes', self.number('minutes', 'Minutes per search', .05, 1440, float),
                '--pop', self.number('pop', 'Tries per round', 96, 32768)]
-        if goal == 'Ending':
+        data = self.timeline.data
+        if goal != 'Fastest lap' and data and not data['finished']:
+            raise ValueError('This ghost does not finish the race, so only its laps can be searched. Choose Fastest lap.')
+        if goal == 'Fastest lap':
+            if data and not self.chosen_lap():
+                raise ValueError('The ghost does not complete this lap. Choose another one.')
+            cmd += ['--lap', LAPS.index(self.values['lap'].get()), '--last', self.number('lap_rows', 'Frames before the lap ends', 10, 20000), '--repeat']
+        elif goal == 'Ending':
             cmd += ['--last', self.number('last_rows', 'Frames before the finish', 10, 20000), '--repeat']
         elif goal == 'Walk back':
             cmd += ['--walk', self.number('walk_row', 'Back to frame', FRAME + 10, 20000)]
@@ -758,7 +795,6 @@ class Desktop:
             a, b = self.number('from_row', 'From frame', FRAME + 10, 20000), self.number('to_row', 'To frame', FRAME + 10, 20000)
             if b <= a:
                 raise ValueError('"To frame" must be after "From frame".')
-            data = self.timeline.data
             to_finish = data and self.to_finish(b, data['finish'])
             cmd += ['--from', a, '--repeat'] if to_finish else ['--from', a, '--to', b, '--carry']
             focus = self.values['focus'].get().strip()
@@ -857,7 +893,7 @@ class Desktop:
             except Exception:
                 continue
         if not good:
-            mb.showerror('This ghost cannot be used', str(illegal) if illegal else 'Choose a finished three-lap .rkg ghost driven with manual drift.')
+            mb.showerror('This ghost cannot be used', str(illegal) if illegal else 'Choose a three-lap .rkg ghost driven with manual drift.')
             return
         self.files = good
         self.library.config(values=[p.name for p, h in good])
@@ -918,6 +954,9 @@ class Desktop:
             data = json.loads(text)
             self.timeline.set(data)
             self.exact = data['exact_ms']
+            if not data['finished'] and not self.locked:
+                self.set_goal('Fastest lap')
+                self.note.config(text='This ghost does not finish the race, so its laps are searched instead.')
             self.render(False)
         except ValueError as exc:
             self.timeline.set(None, f'The race could not be read: {exc}')
@@ -1016,7 +1055,7 @@ class Desktop:
                 def shown(n):                                 # runs are saved in rows from GO
                     return None if n is None or n == 'finish' else int(n) + FRAME
                 fields = dict(workers=saved['workers'], seed=saved['seed'], minutes=saved['minutes'], pop=saved['pop'], from_row=shown(saved.get('start')),
-                              to_row=shown(saved['to']), walk_row=shown(saved.get('walk')), last_rows=saved.get('last_rows'),
+                              to_row=shown(saved['to']), walk_row=shown(saved.get('walk')), last_rows=saved.get('last_rows'), lap_rows=saved.get('last_rows'), lap=LAPS[saved.get('lap') or 0],
                               focus='-'.join(str(shown(n)) for n in (saved.get('focus') or '').split(',') if n))
                 for key, value in fields.items():
                     self.values[key].set('' if value is None else value)
@@ -1041,6 +1080,8 @@ class Desktop:
             return self.game_setup()
         try:
             seconds = parse_time(self.values['seconds'].get())
+            if not self.section() and not self.locked and self.timeline.data and not self.timeline.data['finished']:
+                raise ValueError('This ghost does not finish the race, so only its laps can be searched. Choose Fastest lap.')
             cmd, opts = child('section' if self.section() else 'race')
             folder = self.folder
             if self.locked:
@@ -1172,7 +1213,7 @@ class Desktop:
             self.note.config(text=self.last_note)
         else:
             self.note.config(text='Saved. Export the ghost, continue this run, or start a new run from the best.' if saved
-                             else 'No faster finish yet. Continue this run, or load the ghost again to try something else.')
+                             else f'No faster {"lap" if self.goal() == "Fastest lap" else "finish"} yet. Continue this run, or load the ghost again to try something else.')
         self.render(False)
         self.controls()
         if code and not self.closing:
@@ -1188,11 +1229,15 @@ class Desktop:
         best = crossing(self.history[-1]) if self.history else 0
         gain, when = initial - best, self.history[-1]['seconds'] if len(self.history) > 1 else None
         start = dict(ms=self.files[self.library.current()][1]['timeMs'], exact_ms=self.exact) if self.exact is not None else None
+        flap = self.goal() == 'Fastest lap'
+        if flap:
+            lap = self.chosen_lap()
+            start = dict(ms=math.ceil(lap[2]), exact_ms=lap[2]) if lap else None
         row = self.history[-1] if self.history else start      # before a run, the loaded ghost is the best one
         if row:
             # The shown time is the exact one rounded up, so the next one down starts at the whole millisecond below.
             ms = row['ms']
-            self.stats['best'].config(text=f'Best {clock(ms)}, {crossing(row) - ms + 1:.3f} ms to {clock(ms - 1)}')
+            self.stats['best'].config(text=f'Best {"lap " if flap else ""}{clock(ms)}, {crossing(row) - ms + 1:.3f} ms to {clock(ms - 1)}')
         else:
             self.stats['best'].config(text='Best time')
         if self.history:
@@ -1237,7 +1282,8 @@ class Desktop:
     def export_name(self, src, r):
         """Such as MH-Flame-Runner-1m40s853.rkg."""
         s, ms = divmod(r['ms'], 1000)
-        return ghost_name(parse_rkg(src.read_bytes()), f'{s // 60}m{s % 60:02d}s{ms:03d}')
+        lap = 'flap-' if self.goal() == 'Fastest lap' else ''
+        return ghost_name(parse_rkg(src.read_bytes()), f'{lap}{s // 60}m{s % 60:02d}s{ms:03d}')
 
     def save_as(self):
         selected = self.table.selection()

@@ -62,6 +62,7 @@ def main(root_folder):
                 app.toggle_more.invoke()
             # The timeline fills in the rows.
             app.load([source])
+            app.set_goal('Ending')                            # the race time counts again, not a lap
             assert not app.library.winfo_ismapped()
             assert not app.can_pick() or app.timeline.data is None
             wait(lambda: app.timeline.data)

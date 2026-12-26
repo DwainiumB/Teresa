@@ -13,11 +13,12 @@ The app asks for your own copy of Mario Kart Wii. You do this once. Choose one, 
 
 ## A search in four steps
 
-1. **Load a ghost.** Drop a finished three-lap `.rkg` driven with manual drift anywhere on the window, or press Open ghost. Several files or a folder give a list to choose from.
+1. **Load a ghost.** Drop a three-lap `.rkg` driven with manual drift anywhere on the window, or press Open ghost. Several files or a folder give a list to choose from.
 2. **Choose what to improve** in the Search list:
    - **Ending** searches the last frames before the finish (130 by default). A new search starts after each one ends, until you press Stop or the time limit is reached. Start here with a very fast ghost.
    - **Section** searches between two frames, then tries to carry the lead to the finish. It ends by itself.
    - **Walk back** starts at the ending and works back to a frame. It ends by itself.
+   - **Fastest lap** searches the last frames of one lap, scored on that lap's time instead of the race time (a flap). It repeats like Ending. The ghost does not have to finish the race: one that stops after the lap counts opens in this goal by itself.
    - **Whole race** makes small fixes along the whole race with the Adaptive, Auto, Beam, Refine or Recovery method. Best for normal player ghosts.
 3. **Press Start.** Pause freezes the search and its clock. Stop keeps everything found so far. So does closing the window.
 4. **Export.** Select a line in the list and press Export selected, or double-click the line.
@@ -27,9 +28,15 @@ The app asks for your own copy of Mario Kart Wii. You do this once. Choose one, 
 It shows speed, laps, landings and item uses. Frames are numbered like in the web viewer, with the intro and countdown: GO is frame 413. Move the mouse over it to read a frame. The grey strip below the speed line is steady ground, the best place to end a section. The blue area is the part to be searched:
 
 - Section: drag from start to end. Drag to the right edge (or type the finish frame) to search up to the finish; that repeats like Ending.
-- Ending and Walk back: click where the search should begin.
+- Ending, Walk back and Fastest lap: click where the search should begin.
 
 You can also type the frames.
+
+## Fastest lap
+
+**Lap** picks the lap; Fastest takes the ghost's quickest one. The time is worked out like in the game: both ends of the lap are rounded up to a millisecond. Beginning before the start of the lap is allowed, and then an earlier or later start counts too.
+
+Only the lap is scored. Whatever comes after it is played with the ghost's old inputs, so a ghost that finished the race may not finish any more. Drive the rest again once the lap is done.
 
 ## Settings
 
