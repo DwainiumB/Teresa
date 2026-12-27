@@ -56,8 +56,7 @@ You need 64-bit Python 3.11 with numpy (`python -m pip install numpy`). The comp
 1. Download this repository.
 2. Double-click `Teresa.bat`. If nothing opens, run `python -B desktop.py` to see why.
 
-`python teresa_search.py` takes the same commands as `teresa-search`. `Optimize.bat`, `Refine.bat`, `Recover.bat` and
-`BenchmarkSuite.bat` start single tools.
+`python teresa_search.py` takes the same commands as `teresa-search`.
 
 ## Beam search over several ghosts
 
@@ -135,8 +134,10 @@ user gets it.
 
 ## How it works
 
-[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) explains the worker, the shared snapshots and the beam search. The
-[development notes](docs/notes/README.md) cover the other searches, with tests and measurements.
+[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) explains the worker, the shared snapshots and the beam search.
+
+Some of the `test_*.py` files need ghosts that are not in this repository, because they belong to their players. The
+test names the file it looks for.
 
 ## Limits
 
