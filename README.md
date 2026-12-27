@@ -124,15 +124,15 @@ Kinoko is a git submodule, pinned to the commit the worker was written against. 
 
 ## Making the download
 
-`package.py` makes `dist/Teresa-win64.zip`; see the top of that file. `test_package.py` then tries the zip the way a new
-user gets it.
+`package.py` makes `dist/Teresa-win64.zip`; see the top of that file. `tests/test_package.py` then tries the zip the way
+a new user gets it.
 
 ## How it works
 
 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) explains the worker, the shared snapshots and the beam search.
 
-Some of the `test_*.py` files need ghosts that are not in this repository, because they belong to their players. The
-test names the file it looks for.
+The tests are in the `tests` folder. Run one with, for example, `python tests/test_theme.py`. Some need ghosts that are
+not in this repository, because they belong to their players. The test names the file it looks for.
 
 ## Limits
 
