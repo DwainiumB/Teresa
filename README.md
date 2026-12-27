@@ -1,40 +1,35 @@
 # Teresa
 
-Makes Mario Kart Wii time trial ghosts faster. Load a finished ghost, choose which part of the race to improve, and
-watch the gains come in. Every ghost it saves has been replayed to its time.
+Help Optimize Mario Kart Wii Time Trial Ghosts.
+Each ghost tested  has been verified using [Kinoko](https://github.com/vabold/Kinoko).
 
 ![Teresa with a Moonview Highway ghost loaded](docs/teresa.png)
 
 Races are simulated by [Kinoko](https://github.com/vabold/Kinoko), a re-implementation of the game's physics, on
-every CPU core. This is not part of Kinoko and is not supported by its authors.
+every CPU core. This project is not part of Kinoko nor endorsed by its developers.
 
-**A result is a Kinoko result.** Play the ghost back in Dolphin or on a console before you call it a time.
-
-Teresa was called Kinoko CPU brute-forcer up to version 0.1.0. That beam search is still included.
+Changed name from kinoko-bruteforce to Teresa as of v0.3.0
 
 ## What you need
 
-- Windows 10 or 11, 64-bit. You do not need Python to use the download.
+- Currently only Windows 10 and 11 64bit is supported.
 - Your own copy of Mario Kart Wii, as a disc image (`.iso`, `.wbfs`, `.rvz`) or as a folder it was extracted to. No
   game files are included, and none may be added to this repository.
 - For a disc image: the [Dolphin emulator](https://dolphin-emu.org) on the same PC, and about 200 MB of space.
-- A finished three-lap ghost (`.rkg`), driven with manual drift.
+- A finished three-lap ghost (`.rkg`), driven with manual drift. (Automatic drift will be supported in the future.)
 
 ## Quick start
 
 1. Download `Teresa-win64.zip` from the [Releases page](https://github.com/DwainiumB/Teresa/releases) and
    unzip the whole folder somewhere you can write to.
-2. Double-click `Teresa.exe`. It is not signed, so Windows may warn you the first time: choose More info, then Run
-   anyway.
-3. Choose your disc image or game folder when it asks. It asks only once.
-4. Drop your ghost on the window, choose what to improve and press Start.
-
+2. Double-click `Teresa.exe`. The .exe is not signed, so Windows may warn you the first time you try to run it.
+3. Choose your disc image or game folder when it asks.
+   
 Results are saved in the `runs` folder. The [desktop guide](DESKTOP.md) explains every search and setting.
 
 ### Legal inputs only
 
-The game sets the hop/drift input itself, and only while A and B (or R) are both held. Every search follows that rule,
-and a ghost that breaks it is refused.
+Teresa has been tested so that it doesn't produce illegal inputs, see: [Drift Button](https://wiki.mkwtas.com/wiki/Drift_button#Illegal_inputs)
 
 ### From a command prompt
 
@@ -129,15 +124,15 @@ Kinoko is a git submodule, pinned to the commit the worker was written against. 
 
 ## Making the download
 
-`package.py` makes `dist/Teresa-win64.zip`; see the top of that file. `tests/test_package.py` then tries the zip the way a new
+`package.py` makes `dist/Teresa-win64.zip`; see the top of that file. `test_package.py` then tries the zip the way a new
 user gets it.
 
 ## How it works
 
 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) explains the worker, the shared snapshots and the beam search.
 
-The tests are in the `tests` folder. Run one with, for example, `python tests/test_theme.py`. Some need ghosts that are
-not in this repository, because they belong to their players. The test names the file it looks for.
+Some of the `test_*.py` files need ghosts that are not in this repository, because they belong to their players. The
+test names the file it looks for.
 
 ## Limits
 
