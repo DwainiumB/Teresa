@@ -1,4 +1,5 @@
 """Fast deterministic parity and timing checks for the optional C++ mutation kernel."""
+import paths  # the app is one folder up
 from random import Random
 from statistics import median
 from time import perf_counter

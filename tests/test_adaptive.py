@@ -1,3 +1,4 @@
+import paths  # the app is one folder up
 from adaptive import Allocator, STAGES
 
 def probed():

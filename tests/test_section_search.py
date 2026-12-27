@@ -1,4 +1,5 @@
-"""Section search checks on the WGM ghost: python test_section_search.py [KINOKO_FOLDER]  (about 20 s)"""
+"""Section search checks on the WGM ghost: python tests/test_section_search.py [KINOKO_FOLDER]  (about 20 s)"""
+import paths  # the app is one folder up
 from pathlib import Path
 import random
 import sys

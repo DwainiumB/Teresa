@@ -1,6 +1,7 @@
-"""First start of the app without game files, in a copy of this folder: python test_game_setup.py [DISC_IMAGE DOLPHIN_EXE]
+"""First start of the app without game files, in a copy of the app's folder: python tests/test_game_setup.py [DISC_IMAGE DOLPHIN_EXE]
 
 Without a disc image it checks everything but the copying (about 10 s). Your own settings.json is not touched."""
+from paths import HOME
 import os
 from pathlib import Path
 import shutil
@@ -8,8 +9,6 @@ import subprocess
 import sys
 import tempfile
 import time
-
-HOME = Path(__file__).resolve().parent
 
 
 def inside(known, image, dolphin):
@@ -102,7 +101,7 @@ def main():
         shutil.copytree(HOME, copy, ignore=lambda d, names: [n for n in names if n in ('runs', 'game', 'Race', 'settings.json', '__pycache__')])
         env = {k: v for k, v in os.environ.items() if k != 'KINOKO_FILESYSTEM_ROOT'}
         args = [known, *sys.argv[1:3]] if len(sys.argv) > 2 else [known]
-        return subprocess.run([sys.executable, '-B', str(copy / 'test_game_setup.py'), '--inside', *args], cwd=copy, env=env).returncode
+        return subprocess.run([sys.executable, '-B', str(copy / 'tests/test_game_setup.py'), '--inside', *args], cwd=copy, env=env).returncode
 
 
 if __name__ == '__main__':

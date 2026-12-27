@@ -1,4 +1,5 @@
 """Short synthetic gate checks plus real WGM recovery and reference replay."""
+import paths  # the app is one folder up
 import csv
 import sys
 import tempfile

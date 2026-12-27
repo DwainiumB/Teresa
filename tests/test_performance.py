@@ -1,4 +1,5 @@
 """Fast checks for snapshot invalidation, stage reuse and recovery equivalence."""
+from paths import HOME
 from pathlib import Path
 from importlib.util import module_from_spec, spec_from_file_location
 import random
@@ -13,7 +14,7 @@ def main():
     for d,table in zip(STICK_STEPS,STICK_SHIFT):
         for x in table:
             assert table[x]==snap(max(-1.,min(1.,x+d/7)))
-    c,k,v,f=decode_rkg('start-68706.rkg')
+    c,k,v,f=decode_rkg(str(HOME/'start-68706.rkg'))
     raw=raw_block(f)
     def pool():
         return search_engine(c,k,v,workers=4,slots=PrefixCache.slots)
@@ -35,7 +36,7 @@ def main():
             assert np.array_equal(got,simulate(e,-1,changed[None,:2300])[0,2200:])
         with pool() as e:
             assert first==[p.pid for p in e.procs]
-            baseline=Path('runs/perf-before/code/recover.py')
+            baseline=HOME/'runs/perf-before/code/recover.py'
             if baseline.exists():
                 spec=spec_from_file_location('previous_recovery',baseline)
                 old=module_from_spec(spec)

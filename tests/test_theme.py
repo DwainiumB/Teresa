@@ -1,4 +1,5 @@
 """Light, Dark and Match Windows: colours, the saved choice, and menu lines that are off.     (a few seconds, no search)"""
+import paths  # the app is one folder up
 import tkinter as tk
 import desktop as ui
 

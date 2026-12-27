@@ -1,4 +1,5 @@
 """Fastest lap: the game's lap times, a search that begins before the lap, and an unfinished flap in the app.  (about 30 s)"""
+import paths  # the app is one folder up
 from pathlib import Path
 import math
 import random

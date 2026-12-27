@@ -1,4 +1,5 @@
 """Short integration test of Windows file drops, controls and checkpoint replay."""
+import paths  # the app is one folder up
 import ctypes as C
 from pathlib import Path
 import time, tempfile, tkinter as tk

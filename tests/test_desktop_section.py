@@ -1,4 +1,5 @@
 """Section search in the desktop app: goals, fields, timeline, live gains, pause, stop, resume, export, saved runs, errors.  (about 30 s)"""
+import paths  # the app is one folder up
 from pathlib import Path
 import sys
 import tempfile

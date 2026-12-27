@@ -1,6 +1,7 @@
 """Try dist/Teresa-win64.zip as a new user gets it: unzipped elsewhere, without Python or any developer tool on the PATH.
 
-    python test_package.py GAME [DOLPHIN]        GAME: extracted game folder, or a disc image and Dolphin.exe     (about 40 s)"""
+    python tests/test_package.py GAME [DOLPHIN]        GAME: extracted game folder, or a disc image and Dolphin.exe     (about 40 s)"""
+from paths import HOME
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,6 @@ import zipfile
 
 from rkg import decode_rkg, parse_rkg
 
-HOME = Path(__file__).resolve().parent
 
 
 def main(game, *dolphin):

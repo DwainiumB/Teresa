@@ -1,3 +1,4 @@
+import paths  # the app is one folder up
 from io import StringIO
 import numpy as np
 from sections import Sections, GO_FRAME, FLI, QXI

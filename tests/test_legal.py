@@ -1,6 +1,7 @@
 """No search may race or save an input that no controller can make: hop/drift without accelerate and brake.
 
-    python test_legal.py [FOLDER WITH THE KINOKO SAMPLES]          (about 20 s)"""
+    python tests/test_legal.py [FOLDER WITH THE KINOKO SAMPLES]          (about 20 s)"""
+from paths import HOME
 from pathlib import Path
 from random import Random
 import sys
@@ -13,7 +14,6 @@ from cpu_engine import CpuEngine
 import section_search as S
 from rkg import IllegalInputs, decode_rkg, decode_rkg_bytes, encode_rkg, illegal_frames, legal, parse_rkg
 
-HOME = Path(__file__).resolve().parent
 
 
 def bad(raw):

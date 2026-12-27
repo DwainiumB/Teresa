@@ -1,4 +1,5 @@
 """Short standalone WGM tests plus independent scoring of retained RKG files."""
+import paths  # the app is one folder up
 import csv
 import sys
 import tempfile
