@@ -145,7 +145,7 @@ def _run(a, budget=None):
         previous,previous_exact = best,best_exact
         if stage=="beam":
             candidate = out/"beam.rkg"
-            cmd = [sys.executable,"-B",str(HOME/"cpu_beam.py"),*map(str,paths),
+            cmd = [sys.executable,"-B",str(Path(__file__).with_name("cpu_beam.py")),*map(str,paths),
                    "--out",str(candidate),"--effort",a.effort,"--dedup",a.dedup,
                    "--seed",str(a.seed),"--workers",str(a.workers)]
             if not getattr(a,'physics',True):

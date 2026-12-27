@@ -1,5 +1,5 @@
 """Fast parity tests that do not need a game or worker."""
-import paths  # the app is one folder up
+import paths  # finds the app
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 import numpy as np

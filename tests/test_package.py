@@ -23,11 +23,12 @@ def main(game, *dolphin):
             z.extractall(folder)
         assert not [n for n in names if n.lower().endswith(('.rkg', '.szs', 'settings.json')) or '/runs/' in n]
         app = Path(folder) / 'Teresa'
-        for guide in ('START HERE.md', 'DESKTOP.md', 'SECTION_SEARCH.md'):      # may only name files a new user has
+        for guide in ('START HERE.md', '_internal/docs/DESKTOP.md', 'SECTION_SEARCH.md'):      # may only name files a new user has
             text = (app / guide).read_text(encoding='utf-8')
             named = set(re.findall(r'[\w-]+\.(?:py|bat|exe|md|txt|dll)\b', text)) - {'Dolphin.exe'}
             absent = [n for n in named if not (app / n).is_file()]
             assert not absent, (guide, absent)
+        assert (app / '_internal/worker/ksw.exe').is_file() and (app / '_internal/teresa/teresa.ico').is_file()
         me = [os.environ['USERNAME'].encode(), str(HOME).encode()]
         me += [m.decode().encode('utf-16-le') for m in me]
         for f in app.rglob('*'):

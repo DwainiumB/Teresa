@@ -1,5 +1,5 @@
 """Short differential test for the optional native island loop."""
-import paths  # the app is one folder up
+import paths  # finds the app
 import random
 from timeit import repeat
 from statistics import median

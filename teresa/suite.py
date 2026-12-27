@@ -1,14 +1,16 @@
 """Equal-time, fixed-worker benchmark of the unified Kinoko optimizer."""
 from pathlib import Path
 from types import SimpleNamespace
+from collections import defaultdict
 from datetime import datetime
 from contextlib import redirect_stdout
 from time import perf_counter
-import argparse, csv, hashlib, json, random, shutil, sys, traceback
+import argparse, csv, hashlib, json, random, shutil, statistics, sys, traceback
 import optimizer
 import adaptive
 from contextlib import ExitStack
-from cpu_engine import CpuEngine, search_session
+from cpu_engine import CpuEngine, KSW, search_session
+from gamefiles import HERE
 import islands
 import rolling
 import driving
@@ -16,7 +18,7 @@ from refine import verified_input,verify
 from names import COURSES, VEHICLES, CHARACTERS
 from rkg import parse_rkg
 
-ROOT=Path(__file__).resolve().parent
+ROOT=Path(HERE)
 
 class Deadline(Exception):
     pass
@@ -82,6 +84,47 @@ def trial(a, folder, ghost, ms, seed, mode):
                 cutoff_stage=budget.stage,cycles=cycles,elapsed_s=round(elapsed,4),
                 frames=budget.frames,verified=True)
 
+def stamp(ms):
+    return f'{ms//60000}:{ms%60000/1000:06.3f}'
+
+def gain(row):
+    return float(row.get('saved_exact_ms') or row['saved_ms'])
+
+def summarize(folder):
+    folder=Path(folder)
+    options=json.loads((folder/'config.json').read_text())['args']
+    with (folder/'results.csv').open(newline='') as fp:
+        rows=list(csv.DictReader(fp))
+    valid=[r for r in rows if r['verified']=='True']
+    if not valid: raise ValueError('No verified results')
+    seeds=options['seeds']
+    groups=defaultdict(dict)
+    for r in valid:
+        groups[r['mode'],r['track'],r['vehicle'],r['case']][int(r['seed'])]=r
+    seconds=[float(r['elapsed_s']) for r in valid]
+    report=['# Kinoko optimizer benchmark','',
+        f"{len(valid)} of {len(rows)} logged trials passed independent Kinoko replay. Each trial had {options['seconds']} seconds and {options['workers']} workers. Observed duration including shutdown ranged from {min(seconds):.3f} to {max(seconds):.3f} seconds. Only verified improvements offered before the deadline counted.",'',
+        f"Beam width {options['beam']}, {options['dedup']} selection, {options['samples']} proposals per window, correction limit {options['limit']}, wide recovery {options['wide']}. One pass per local stage. Each completed cycle restarted from its best result with a new seed.",'',
+        'Savings use fractional crossing times when available. Input and best times use the official RKG clock. Input ghosts vary in route, character and quality. These results measure optimizer gains on these ghosts and cannot isolate vehicle effects.','']
+    for mode in options['modes']:
+        runs=[r for r in valid if r['mode']==mode]
+        if not runs:continue
+        saved=[gain(r) for r in runs]
+        report.extend([f'## {mode.title()}','',
+            f"{sum(v>0 for v in saved)}/{len(saved)} improved. Mean savings {statistics.mean(saved):.6f} ms. Median {statistics.median(saved):.6f} ms. {sum(int(r['cycles'])>0 for r in runs)} completed at least one full cycle.",''])
+        columns=['Track','Vehicle','Input']+[f'Seed {s} (ms)' for s in seeds]+['Mean (ms)','Best time']
+        report.extend([' | '.join(columns),' | '.join(['---']*len(columns))])
+        for (m,track,vehicle,case),entries in sorted(groups.items()):
+            if m!=mode: continue
+            ms=int(next(iter(entries.values()))['input_ms'])
+            gains=[gain(v) for v in entries.values()]
+            report.append(' | '.join([track,vehicle,stamp(ms)]+[f"{gain(entries[s]):.6f}" if s in entries else 'missing' for s in seeds]+[f'{statistics.mean(gains):.6f}',stamp(min(int(row['finish_ms']) for row in entries.values()))]))
+        report.append('')
+    report.append('The CSV contains input identifiers, seed, elapsed time, simulated frames, completed cycles and the stage that delivered the retained time. Verification covers Kinoko only.')
+    text='\n'.join(report)
+    (folder/'Summary.md').write_text(text,encoding='utf8')
+    print(text)
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--cases',type=Path,default=ROOT/'suite-inputs')
@@ -108,7 +151,7 @@ def main():
     a.out.mkdir(parents=True,exist_ok=False)
     print(a.out,flush=True)
     fingerprints={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in
-                  [*cases,*ROOT.glob('*.py'),ROOT/'worker'/'ksw.exe']}
+                  [*cases,*Path(__file__).resolve().parent.glob('*.py'),Path(KSW)]}
     (a.out/'config.json').write_text(json.dumps(dict(args=vars(a),sha256=fingerprints),default=str,indent=2))
     ready={}
     for p in cases:
@@ -136,7 +179,6 @@ def main():
             fp.flush()
             results.append(row)
             print(i,len(jobs),folder.name,row.get('saved_ms'),row.get('cutoff_stage'),row.get('error',''),flush=True)
-    from suite_report import summarize
     if any(r['verified'] for r in results): summarize(a.out)
     if any(not r['verified'] for r in results):sys.exit('Incomplete suite. See failure.txt in failed trials.')
 

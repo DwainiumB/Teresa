@@ -5,7 +5,7 @@
     teresa-search game DISC_IMAGE            set up the game files (gamefiles.py)
     teresa-search check [GHOSTS]             see whether everything is in place (check.py)
 
-Add --help after race or section for all options. From the source: python teresa_search.py race ..."""
+Add --help after race or section for all options. From the source: python teresa/teresa_search.py race ..."""
 import subprocess
 import sys
 

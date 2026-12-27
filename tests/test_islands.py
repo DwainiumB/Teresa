@@ -1,5 +1,5 @@
 """WGM finish regression. Run test_gates.py separately for the three ghost checks."""
-import paths  # the app is one folder up
+import paths  # finds the app
 import csv
 from pathlib import Path
 import sys

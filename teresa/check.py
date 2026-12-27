@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check that everything is in place, and that the worker reproduces your ghosts.
 
-    python check.py                 # is everything installed?
-    python check.py my_ghosts       # ... and do these ghosts replay correctly?
+    python teresa/check.py                 # is everything installed?
+    python teresa/check.py my_ghosts       # ... and do these ghosts replay correctly?
 
 For each ghost it replays the race from the start line and compares the finish time with the one in the ghost. It
 then cuts the same replay into pieces handed between worker processes, and checks that every frame is identical:
@@ -33,7 +33,7 @@ def setup_ok():
     from cpu_engine import FROZEN, KSW
     from gamefiles import GAME_CMD, game_root
     good &= line(os.path.exists(KSW), "the worker (worker/ksw.exe)",
-                 "the worker folder of the download is missing: unzip the whole download again" if FROZEN else
+                 "part of the download is missing: unzip the whole download again" if FROZEN else
                  "download ksw.exe from the release page into the worker folder, or build it: python worker/build.py")
     root = game_root()
     fix = (f"run:  {GAME_CMD} <your Mario Kart Wii disc image, or the folder it was extracted to>\n"

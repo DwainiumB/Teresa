@@ -25,7 +25,7 @@ Changed name from kinoko-bruteforce to Teresa as of v0.3.0
 2. Double-click `Teresa.exe`. The .exe is not signed, so Windows may warn you the first time you try to run it.
 3. Choose your disc image or game folder when it asks.
    
-Results are saved in the `runs` folder. The [desktop guide](DESKTOP.md) explains every search and setting.
+Results are saved in the `runs` folder. The [desktop guide](docs/DESKTOP.md) explains every search and setting.
 
 ### Legal inputs only
 
@@ -41,17 +41,17 @@ teresa-search race my_ghosts
 teresa-search check my_ghosts
 ```
 
-[SECTION_SEARCH.md](SECTION_SEARCH.md) covers sections and endings, which find the most on an already strong ghost.
+[docs/SECTION_SEARCH.md](docs/SECTION_SEARCH.md) covers sections and endings, which find the most on an already strong ghost.
 Add `--help` after `race` or `section` for all options.
 
 ## Running from the source code
 
-You need 64-bit Python 3.11 with numpy (`python -m pip install numpy`). The compiled workers are included.
+You need 64-bit Python 3.11 with numpy (`python -m pip install numpy`). The compiled parts are included.
 
 1. Download this repository.
-2. Double-click `Teresa.bat`. If nothing opens, run `python -B desktop.py` to see why.
+2. Double-click `Teresa.bat`. If nothing opens, run `python -B teresa/desktop.py` to see why.
 
-`python teresa_search.py` takes the same commands as `teresa-search`.
+`python teresa/teresa_search.py` takes the same commands as `teresa-search`.
 
 ## Beam search over several ghosts
 
@@ -59,8 +59,8 @@ The original search builds a run from several ghosts of one course and combo: th
 and splices from one ghost to another. From the source code, drag a folder of ghosts onto `Search.bat`, or run:
 
 ```
-python gamefiles.py <your disc image or extracted game folder>
-python cpu_beam.py my_ghosts
+python teresa/gamefiles.py <your disc image or extracted game folder>
+python teresa/cpu_beam.py my_ghosts
 ```
 
 The three fastest ghosts in the folder are used, and the course, character and vehicle are read from
@@ -87,9 +87,9 @@ Verified on kinoko.
 
 | Command | What it does | Luigi Circuit, 16 cores |
 | --- | --- | --- |
-| `python cpu_beam.py my_ghosts --effort quick` | A fast first look, from the 2 fastest ghosts. | 7 s, found 1:08.727 |
-| `python cpu_beam.py my_ghosts` | The normal search, from the 3 fastest ghosts. | 25 s, found 1:08.722 |
-| `python cpu_beam.py my_ghosts --effort deep` | A wider search, from the 5 fastest ghosts. | 81 s, found 1:08.718 |
+| `python teresa/cpu_beam.py my_ghosts --effort quick` | A fast first look, from the 2 fastest ghosts. | 7 s, found 1:08.727 |
+| `python teresa/cpu_beam.py my_ghosts` | The normal search, from the 3 fastest ghosts. | 25 s, found 1:08.722 |
+| `python teresa/cpu_beam.py my_ghosts --effort deep` | A wider search, from the 5 fastest ghosts. | 81 s, found 1:08.718 |
 
 Ghosts that take different lines give the search more to work with than several near-copies of one run.
 
@@ -105,7 +105,7 @@ Ghosts that take different lines give the search more to work with than several 
 | `--start-rkg FILE --start-frame N` | Start from frame N of an existing run instead of the start line. |
 | `--verbose` | Also print the search's own numbers for every step. |
 
-`python cpu_beam.py --help-all` lists every option, including the ones for searching a single section of a track
+`python teresa/cpu_beam.py --help-all` lists every option, including the ones for searching a single section of a track
 and for changing how runs are scored. Those are for experienced users.
 
 ## Building the compiled parts
@@ -115,17 +115,27 @@ You only need this after changing the C++ code. It needs CMake, Ninja and a MinG
 ```
 git submodule update --init
 python worker/build.py
-python worker/build_rail.py Kinoko
 ```
 
 Kinoko is a git submodule, pinned to the commit the worker was written against. If g++ is not on your PATH, add
-`--mingw-bin <folder with g++.exe>` to `worker/build.py`. Run `python check.py my_ghosts` afterwards. `build_beam.py`,
-`build_pulses.py` and `build_search.py` build the three helper libraries.
+`--mingw-bin <folder with g++.exe>` to `worker/build.py`. Run `python teresa/check.py my_ghosts` afterwards.
+`python native/build.py` builds the three helper libraries and does not need Kinoko.
 
 ## Making the download
 
-`package.py` makes `dist/Teresa-win64.zip`; see the top of that file. `tests/test_package.py` then tries the zip the way
+`tools/package.py` makes `dist/Teresa-win64.zip`; see the top of that file. `tests/test_package.py` then tries the zip the way
 a new user gets it.
+
+## Folders
+
+| Folder | What is in it |
+| --- | --- |
+| `teresa` | The app and the searches, with their compiled helper libraries. |
+| `worker` | The program that simulates the races with Kinoko, and its build script. |
+| `native` | C++ source of the helper libraries, and their build script. |
+| `docs` | The guides. |
+| `tests` | The tests. |
+| `tools` | `package.py`, which makes the download. |
 
 ## How it works
 
@@ -138,7 +148,7 @@ not in this repository, because they belong to their players. The test names the
 
 - **Windows only.** The snapshot sharing uses Windows write watch and named shared memory.
 - **Tied to one Kinoko commit.** The worker copies a hand-written list of Kinoko's global variables. After updating
-  Kinoko, rebuild and run `check.py` before trusting any result.
+  Kinoko, rebuild and run `teresa/check.py` before trusting any result.
 - **Kinoko's accuracy is the tool's accuracy.** Anything Kinoko does not simulate exactly will not match the game.
 - **Written ghosts have no lap splits or Mii.** Only the inputs and the final time are filled in.
 - `--policy` (a neural network that proposes inputs) is experimental and no trained policy is included.

@@ -1,14 +1,66 @@
-"""Dark title bar, menu bar and menu borders for a Tk window. Windows draws these itself, so Tk cannot colour them.
+"""What Tk cannot do in Windows itself: file drops from Explorer, and a dark title bar, menu bar and menu borders.
 
 The menu messages and the app mode are not documented by Microsoft, but Windows has used them since 2019. Where they are
 missing, those parts simply stay light."""
 import ctypes as C
 from ctypes import wintypes as W
+from pathlib import Path
 import sys
 import winreg
 
-from win_drop import Proc, common, user
+shell=C.WinDLL('shell32')
+common=C.WinDLL('comctl32')
+user=C.WinDLL('user32')
+uintp=C.c_size_t
+result=C.c_ssize_t
+Proc=C.WINFUNCTYPE(result,W.HWND,W.UINT,W.WPARAM,W.LPARAM,uintp,uintp)
+user.GetAncestor.argtypes=[W.HWND,W.UINT]
+user.GetAncestor.restype=W.HWND
+common.SetWindowSubclass.argtypes=[W.HWND,Proc,uintp,uintp]
+common.RemoveWindowSubclass.argtypes=[W.HWND,Proc,uintp]
+common.DefSubclassProc.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM]
+common.DefSubclassProc.restype=result
+shell.DragAcceptFiles.argtypes=[W.HWND,W.BOOL]
+shell.DragFinish.argtypes=[W.HANDLE]
+shell.DragQueryFileW.argtypes=[W.HANDLE,W.UINT,W.LPWSTR,W.UINT]
+shell.DragQueryFileW.restype=W.UINT
 
+class Drops:
+    def __init__(self,root):
+        self.waiting=[]
+        root.update_idletasks()
+        self.hwnd=user.GetAncestor(root.winfo_id(),2)
+        # Runs inside Tk's event loop. Calling Tk from here aborts Python, so only note the paths.
+        @Proc
+        def callback(hwnd,msg,w,l,ident,unused):
+            if msg==0x233:
+                try:
+                    paths=[]
+                    for i in range(shell.DragQueryFileW(w,0xffffffff,None,0)):
+                        n=shell.DragQueryFileW(w,i,None,0)
+                        buf=C.create_unicode_buffer(n+1)
+                        shell.DragQueryFileW(w,i,buf,n+1)
+                        paths.append(Path(buf.value))
+                    self.waiting.append(paths)
+                finally:
+                    shell.DragFinish(w)
+                return 0
+            return common.DefSubclassProc(hwnd,msg,w,l)
+        self.proc=callback
+        if not common.SetWindowSubclass(self.hwnd,self.proc,1,0):
+            raise OSError('Windows drag and drop could not be initialized')
+        shell.DragAcceptFiles(self.hwnd,True)
+
+    def take(self):
+        """The next dropped group of paths, or None."""
+        return self.waiting.pop(0) if self.waiting else None
+
+    def close(self):
+        shell.DragAcceptFiles(self.hwnd,False)
+        common.RemoveWindowSubclass(self.hwnd,self.proc,1)
+
+
+# ------------------------------------------------------------ dark look
 gdi, dwm = C.WinDLL('gdi32'), C.WinDLL('dwmapi')
 BACK, HOT, TEXT = 0x202020, 0x3f3f3f, 0xf0f0f0                # the same greys as DARK in desktop.py
 MENU = -3
@@ -78,7 +130,7 @@ class MenuBar:
     def __init__(self, win):
         self.hwnd, self.dark = handle(win), False
 
-        # Runs inside Tk's event loop, so nothing here may call Tk (see win_drop.py).
+        # Runs inside Tk's event loop, so nothing here may call Tk (see Drops).
         @Proc
         def callback(hwnd, msg, w, l, ident, unused):
             if self.dark and msg == 0x91:                     # the bar behind the names

@@ -1,5 +1,5 @@
 """Short real worker tests, including a cooperative stop and a timed restart."""
-from paths import HOME
+from paths import CODE, HOME
 import csv,json,sys,subprocess,tempfile,time
 from pathlib import Path
 from refine import verify
@@ -7,7 +7,7 @@ from refine import verify
 def main():
     with tempfile.TemporaryDirectory(dir="runs") as scratch:
         root=Path(scratch)/"test"
-        cmd=[sys.executable,"-B",str(HOME/"optimizer.py")]
+        cmd=[sys.executable,"-B",str(CODE/"optimizer.py")]
         src=str(HOME/"suite-inputs/ryf-rta-0-58-648.rkg")
         p=subprocess.Popen(cmd+[src,"--mode","continuous","--out",str(root),"--workers","4","--seed","3"])
         try:

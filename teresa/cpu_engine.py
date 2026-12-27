@@ -29,13 +29,13 @@ import uuid
 
 import numpy as np
 
-from gamefiles import FROZEN, GAME_CMD, HERE, game_root
+from gamefiles import FROZEN, GAME_CMD, HERE, PARTS, game_root
 from rkg import legal
 
-KSW = os.path.join(HERE, "worker", "ksw.exe")
+KSW = os.path.join(PARTS, "worker", "ksw.exe")
 # how the user starts the search and the check, for messages
-SEARCH_CMD = "teresa-search" if FROZEN else "python cpu_beam.py"
-CHECK_CMD = "teresa-search check" if FROZEN else "python check.py"
+SEARCH_CMD = "teresa-search" if FROZEN else "python teresa/cpu_beam.py"
+CHECK_CMD = "teresa-search check" if FROZEN else "python teresa/check.py"
 
 
 def default_workers():
@@ -311,17 +311,11 @@ def _lease(state, role, engine):
 def _engine(role, combo, workers, slots, frames_cap, jobs_cap, reusable):
     state = _pool.get()
     workers = workers or default_workers()
-    # Only the search pool may use experimental rail interpolation.
-    binary=KSW
-    if role=='search' and combo[0] in (7,11) and os.getenv('KINOKO_RAIL_CACHE')=='1':
-        binary=os.path.join(HERE,'worker','ksw-rail.exe')
-        if not os.path.isfile(binary):
-            raise RuntimeError('Build worker/build_rail.py with a Kinoko checkout first')
     def fresh():
-        return CpuEngine(*combo,workers=workers,frames_cap=frames_cap,jobs_cap=jobs_cap,binary=binary)
+        return CpuEngine(*combo,workers=workers,frames_cap=frames_cap,jobs_cap=jobs_cap)
     if state is None or not reusable:
         return fresh()
-    key = (*combo, workers, binary, game_root() or HERE, bool(getattr(CpuEngine.budget,'isolate_workers',False)))
+    key = (*combo, workers, game_root() or HERE, bool(getattr(CpuEngine.budget,'isolate_workers',False)))
     if role in state:
         previous, eng = state[role]
         if eng._leased:

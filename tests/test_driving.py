@@ -1,5 +1,5 @@
 """Short paired WGM searches and action checks with actual Kinoko vehicle profiles."""
-import paths  # the app is one folder up
+import paths  # finds the app
 import csv
 from pathlib import Path
 import sys

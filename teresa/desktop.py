@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -20,10 +21,9 @@ from names import CHARACTERS, COURSES, VEHICLES, ghost_name
 from refine import best_name
 from rkg import IllegalInputs, decode_rkg_bytes, parse_rkg
 from section_search import FRAME
-from win_dark import MenuBar, app_mode, title_bar, windows_dark
-from win_drop import Drops
+from win import Drops, MenuBar, app_mode, title_bar, windows_dark
 
-HOME = Path(gamefiles.HERE)
+HOME, PARTS = Path(gamefiles.HERE), Path(gamefiles.PARTS)
 RUNS = HOME / 'runs'
 # Green is only for time gained. Desktop.theme() copies one of these into the module, so the code says just FG or GRID.
 LIGHT = dict(BG='SystemButtonFace', FG='SystemButtonText', GRAY='#5a5a5a', PAPER='SystemWindow', TIP='SystemInfoBackground', TIPTEXT='SystemInfoText',
@@ -119,7 +119,7 @@ def child(name):
     if gamefiles.FROZEN:
         cmd = [str(HOME / 'teresa-search.exe'), name]
     else:                                                     # the console Python next to this one
-        cmd = [str(Path(sys.executable).with_name('python.exe')), '-B', '-u', str(HOME / 'teresa_search.py'), name]
+        cmd = [str(Path(sys.executable).with_name('python.exe')), '-B', '-u', str(Path(__file__).with_name('teresa_search.py')), name]
     return cmd, dict(
         stdin=subprocess.DEVNULL, cwd=HOME, creationflags=subprocess.CREATE_NO_WINDOW)
 
@@ -376,7 +376,7 @@ class GameSetup:
 class Desktop:
     def __init__(self, root):
         self.root = root
-        self.source = self.folder = self.proc = self.panel = self.drops = self.lister = self.sampler = self.setup_window = self.runs_window = self.bar_paint = None
+        self.source = self.folder = self.proc = self.panel = self.drops = self.lister = self.sampler = self.setup_window = self.runs_window = self.guide_window = self.bar_paint = None
         self.history, self.files, self.metrics = [], [], {}
         self.exact = None                                      # exact time of the loaded ghost, known once the race is read
         self.locked = self.destroyed = self.closing = self.stopped = False
@@ -390,7 +390,7 @@ class Desktop:
         root.minsize(1000, 600)
         root.protocol('WM_DELETE_WINDOW', self.close)
         try:
-            root.iconbitmap(default=str(HOME / 'teresa.ico'))
+            root.iconbitmap(default=str(PARTS / 'teresa/teresa.ico'))
         except tk.TclError:                                   # only the picture is missing
             pass
         self.look = tk.StringVar(value=gamefiles.load_settings().get('theme'))
@@ -463,7 +463,8 @@ class Desktop:
         """Recolour what is on screen. `change` maps old colours to new ones."""
         call = self.root.tk.call
         menu = dict(background='#2a2a2a', foreground=FG, activebackground='#3f3f3f', activeforeground=FG, disabledforeground='#777777', selectcolor=FG)
-        chosen = dict(Listbox=dict(background=PAPER, foreground=FG, selectbackground='#0a5a9c', selectforeground='#ffffff', highlightbackground=PAPER), Menu=menu)
+        text = dict(background=PAPER, foreground=FG)
+        chosen = dict(Text=text, Listbox=dict(background=PAPER, foreground=FG, selectbackground='#0a5a9c', selectforeground='#ffffff', highlightbackground=PAPER), Menu=menu)
 
         def visit(path):
             kind = str(call('winfo', 'class', path))
@@ -482,7 +483,7 @@ class Desktop:
                 visit(str(part))
         visit('.')
         app_mode(self.dark)
-        for win in (self.root, *(w for w in (self.runs_window, self.setup_window and self.setup_window.win) if w and w.winfo_exists())):
+        for win in (self.root, *(w for w in (self.runs_window, self.guide_window, self.setup_window and self.setup_window.win) if w and w.winfo_exists())):
             title_bar(win, self.dark)
         if self.bar_paint:
             self.bar_paint.set(self.dark)
@@ -528,7 +529,7 @@ class Desktop:
         search.add_command(label='New run from best', command=when('New run from best', self.from_best))
         for name in THEMES:
             self.menus['View'].add_radiobutton(label=name, variable=self.look, value=name, command=self.set_theme)
-        self.menus['Help'].add_command(label='Guide', command=lambda: subprocess.Popen(['notepad.exe', str(HOME / 'DESKTOP.md')]))
+        self.menus['Help'].add_command(label='Guide', command=self.show_guide)
         for keys, fn in (('<Control-o>', self.browse), ('<Control-e>', lambda: self.export.invoke()), ('<F5>', lambda: self.start.invoke())):
             self.root.bind(keys, lambda e, fn=fn: fn())
 
@@ -972,6 +973,49 @@ class Desktop:
         folder = self.folder
         self.load([folder / self.history[-1]['file']])
         self.note.config(text=f'New run from the best ghost of {folder.name}. Choose what to improve next.')
+
+    def show_guide(self):
+        """docs/DESKTOP.md with its headings, lists, bold and code words drawn, and without the marks."""
+        if self.guide_window and self.guide_window.winfo_exists():
+            return self.guide_window.lift()
+        try:
+            lines = (PARTS / 'docs/DESKTOP.md').read_text(encoding='utf-8').splitlines()
+        except OSError as exc:
+            return mb.showerror('Cannot open the guide', str(exc))
+        win = self.guide_window = tk.Toplevel(self.root)
+        win.title('Guide')
+        win.geometry(f'760x640+{self.root.winfo_rootx() + 90}+{self.root.winfo_rooty() + 40}')
+        win.minsize(420, 300)
+        bar = ttk.Scrollbar(win, orient='vertical')
+        bar.pack(side='right', fill='y')
+        page = win.page = tk.Text(win, wrap='word', font=(FONT, 10), bg=PAPER, fg=FG, bd=0, padx=18, pady=12, spacing3=3, yscrollcommand=bar.set)
+        page.pack(fill='both', expand=True)
+        bar.config(command=page.yview)
+        page.tag_configure('#', font=(FONT, 16, 'bold'), spacing3=8)
+        page.tag_configure('##', font=(FONT, 12, 'bold'), spacing1=10, spacing3=5)
+        page.tag_configure('bold', font=(FONT, 10, 'bold'))
+        page.tag_configure('code', font=('Consolas', 10))
+        for depth in range(2):
+            page.tag_configure(f'item{depth}', lmargin1=14 + 20 * depth, lmargin2=28 + 20 * depth)
+        for line in lines:
+            mark, heading, rest = line.partition(' ')
+            if heading and mark in ('#', '##'):
+                page.insert('end', rest + '\n', mark)
+                continue
+            body = line.lstrip()
+            item = re.match(r'(-|\d+\.) ', body)
+            tag = (f'item{min(1, (len(line) - len(body)) // 3)}',) if item else ()
+            if body.startswith('- '):
+                body = '\u2022 ' + body[2:]
+            body = re.sub(r'\[([^]]+)\]\(([^)]+)\)', r'\1 (\2)', body)
+            for part in re.split(r'(\*\*.+?\*\*|`[^`]+`)', body):
+                style = 'bold' if part.startswith('**') else 'code' if part.startswith('`') else None
+                page.insert('end', part.strip('*') if style == 'bold' else part.strip('`') if style else part, (*tag, style) if style else tag)
+            page.insert('end', '\n', tag)
+        page.config(state='disabled')
+        win.bind('<Escape>', lambda e: win.destroy())
+        title_bar(win, self.dark)
+        page.focus_set()
 
     # ------------------------------------------------------------ saved runs
     def browse_run(self):

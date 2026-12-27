@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Where the game's files are: asked once, then remembered in settings.json.
 
-    python gamefiles.py                      # asks
-    python gamefiles.py "D:\\Games\\Mario Kart Wii.rvz"
-    python gamefiles.py "D:\\Games\\mkw-extracted"
+    python teresa/gamefiles.py               # asks
+    python teresa/gamefiles.py "D:\\Games\\Mario Kart Wii.rvz"
+    python teresa/gamefiles.py "D:\\Games\\mkw-extracted"
 
 Give your own Mario Kart Wii disc image (.iso, .wbfs, .rvz, ...) or a folder the game was already extracted to.
 From a disc image only Race/Common.szs and the Race/Course folder are copied out, into the game folder here, by
@@ -20,10 +20,12 @@ import shutil
 import subprocess
 import sys
 
-FROZEN = getattr(sys, "frozen", False)   # packed as teresa-search.exe (see package.py)
-HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))   # the tool's folder
+FROZEN = getattr(sys, "frozen", False)   # packed as teresa-search.exe (see tools/package.py)
+# The tool's folder, for settings.json, runs and game: the one with the .exe files, or the one that holds teresa/.
+HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else os.path.dirname(__file__)))
+PARTS = sys._MEIPASS if FROZEN else HERE   # where the files that come with it are: worker, docs, icon
 SETTINGS = os.path.join(HERE, "settings.json")
-GAME_CMD = "teresa-search game" if FROZEN else "python gamefiles.py"
+GAME_CMD = "teresa-search game" if FROZEN else "python teresa/gamefiles.py"
 IMAGE_TYPES = (".iso", ".wbfs", ".rvz", ".wia", ".gcz", ".ciso")
 
 

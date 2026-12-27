@@ -1,10 +1,10 @@
 """Short integration test of Windows file drops, controls and checkpoint replay."""
-import paths  # the app is one folder up
+import paths  # finds the app
 import ctypes as C
 from pathlib import Path
 import time, tempfile, tkinter as tk
 import desktop as ui
-import win_drop
+import win
 from refine import verify
 
 def drop(app,path):
@@ -20,8 +20,8 @@ def drop(app,path):
     C.memmove(kernel.GlobalLock(h),data,len(data))
     kernel.GlobalUnlock(h)
     # Posted, not sent: Windows then delivers it inside Tk's event loop, like a real drop.
-    win_drop.user.PostMessageW.argtypes=[C.c_void_p,C.c_uint,C.c_size_t,C.c_ssize_t]
-    win_drop.user.PostMessageW(app.drops.hwnd,0x233,h,0)
+    win.user.PostMessageW.argtypes=[C.c_void_p,C.c_uint,C.c_size_t,C.c_ssize_t]
+    win.user.PostMessageW(app.drops.hwnd,0x233,h,0)
 
 def main():
     with tempfile.TemporaryDirectory(dir=ui.RUNS) as tmp:
@@ -82,7 +82,7 @@ def main():
             assert app.metrics['frames']>frames and app.metrics['seconds']>=t+2.9
             print('Reopened',app.metrics)
             verify(folder/'rYF-Spear-best.rkg',app.history[-1]['ms'])
-            app.load([source,ui.HOME/'start-68706.rkg'])
+            app.load([source,ui.HOME/'tests/start-68706.rkg'])
             assert len(app.files)==2
             app.values['strategy'].set('Beam')
             app.values['seconds'].set('0')

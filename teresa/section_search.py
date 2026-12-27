@@ -1,15 +1,15 @@
 """Deep search of ONE section of a ghost: the methods that worked on Wario's Gold Mine, on any course.
 
-    python section_search.py GHOST.rkg --list                       good frames to start or end a section on
-    python section_search.py GHOST.rkg --last 130                   the last 130 frames, scored on the finish
-    python section_search.py GHOST.rkg --from 5843 --to 6063        a section in the middle of the race
-    python section_search.py GHOST.rkg --from 5843 --to 6063 --carry     ... and take the lead on to the finish
-    python section_search.py GHOST.rkg --walk 6113                  from the ending back to frame 6113, step by step
-    python section_search.py GHOST.rkg --lap 2 --last 130           the last 130 frames of lap 2, scored on that lap's time
-    python section_search.py --resume RUN_FOLDER                    go on from the best ghost of an earlier run
+    python teresa/section_search.py GHOST.rkg --list                       good frames to start or end a section on
+    python teresa/section_search.py GHOST.rkg --last 130                   the last 130 frames, scored on the finish
+    python teresa/section_search.py GHOST.rkg --from 5843 --to 6063        a section in the middle of the race
+    python teresa/section_search.py GHOST.rkg --from 5843 --to 6063 --carry     ... and take the lead on to the finish
+    python teresa/section_search.py GHOST.rkg --walk 6113                  from the ending back to frame 6113, step by step
+    python teresa/section_search.py GHOST.rkg --lap 2 --last 130           the last 130 frames of lap 2, scored on that lap's time
+    python teresa/section_search.py --resume RUN_FOLDER                    go on from the best ghost of an earlier run
 
 Frames are numbered like in the web viewer, with the intro and countdown: GO is frame 413. Inside this file, and in
-checkpoint.json, rows count from GO. See SECTION_SEARCH.md. Results are Kinoko-only.
+checkpoint.json, rows count from GO. See docs/SECTION_SEARCH.md. Results are Kinoko-only.
 """
 import argparse
 import json

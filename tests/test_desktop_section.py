@@ -1,5 +1,5 @@
 """Section search in the desktop app: goals, fields, timeline, live gains, pause, stop, resume, export, saved runs, errors.  (about 30 s)"""
-import paths  # the app is one folder up
+import paths  # finds the app
 from pathlib import Path
 import sys
 import tempfile
@@ -47,7 +47,7 @@ def main(root_folder):
         try:
             app.load([source])
             root.geometry('1000x600+2200+40')
-            app.load([source, ui.HOME / 'start-68706.rkg'])   # with the ghost list, the tightest case
+            app.load([source, ui.HOME / 'tests/start-68706.rkg'])   # with the ghost list, the tightest case
             assert len(app.files) == 2
             for name, (_, own, extra) in ui.GOALS.items():
                 app.menus['Search'].invoke(name)

@@ -3,9 +3,10 @@
 
     python -m venv .pkgvenv
     .pkgvenv\\Scripts\\python -m pip install numpy pyinstaller      (Python 3.11, like _search_native)
-    .pkgvenv\\Scripts\\python package.py
+    .pkgvenv\\Scripts\\python tools/package.py
 
-It holds Teresa.exe (the app), teresa-search.exe (the searches, which the app starts), the workers and the guides.
+It holds Teresa.exe (the app), teresa-search.exe (the searches, which the app starts) and the guides. The worker, the icon and the
+app's guide are in _internal with the other parts.
 It holds no game files, no ghosts and no settings."""
 from pathlib import Path
 import shutil
@@ -13,17 +14,18 @@ import subprocess
 import sys
 import sysconfig
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent
 OUT = HERE / 'dist' / 'Teresa'
 NATIVE = ('_search_native' + sysconfig.get_config_var('EXT_SUFFIX'), 'beam_native.dll', 'pulse_native.dll')
-WORKERS = ('ksw.exe', 'ksw-rail.exe')
 
 SPEC = """
 skip = ['scipy', 'pandas', 'matplotlib', 'PIL', 'pytest', 'IPython']
-native = [(root + '/' + n, '.') for n in {native!r}]
-app = Analysis([root + '/desktop.py'], pathex=[root], binaries=native, hiddenimports=['_search_native'], excludes=skip)
-cli = Analysis([root + '/teresa_search.py'], pathex=[root], binaries=native, hiddenimports=['_search_native'], excludes=skip + ['tkinter'])
-gui = EXE(PYZ(app.pure), app.scripts, exclude_binaries=True, name='Teresa', icon=root + '/teresa.ico', console=False, upx=False)
+code = root + '/teresa'
+native = [(code + '/' + n, '.') for n in {native!r}]
+parts = [(root + '/worker/ksw.exe', 'worker'), (code + '/teresa.ico', 'teresa'), (root + '/docs/DESKTOP.md', 'docs')]   # both programs share these
+app = Analysis([code + '/desktop.py'], pathex=[code], binaries=native, datas=parts, hiddenimports=['_search_native'], excludes=skip)
+cli = Analysis([code + '/teresa_search.py'], pathex=[code], binaries=native, hiddenimports=['_search_native'], excludes=skip + ['tkinter'])
+gui = EXE(PYZ(app.pure), app.scripts, exclude_binaries=True, name='Teresa', icon=code + '/teresa.ico', console=False, upx=False)
 con = EXE(PYZ(cli.pure), cli.scripts, exclude_binaries=True, name='teresa-search', console=True, upx=False)
 COLLECT(gui, app.binaries, app.datas, con, cli.binaries, cli.datas, name='Teresa', upx=False)
 """
@@ -65,13 +67,13 @@ Searches never use inputs a controller cannot make: a drift always has A and B
 held. Any stick direction is allowed, as on the Wii Wheel. The GameCube
 controller cannot reach the outer corners.
 
-DESKTOP.md explains the app, also under Help > Guide. SECTION_SEARCH.md explains
-the command line, teresa-search.exe.
+Help > Guide explains the app. SECTION_SEARCH.md explains the command line,
+teresa-search.exe.
 """
 
 
 def main():
-    missing = [n for n in (*NATIVE, *('worker/' + w for w in WORKERS)) if not (HERE / n).is_file()]
+    missing = [n for n in (*('teresa/' + n for n in NATIVE), 'worker/ksw.exe') if not (HERE / n).is_file()]
     if missing:
         sys.exit(f'Missing: {", ".join(missing)}. Use Python 3.11 and build the C++ parts first.')
     build = HERE / 'build'
@@ -80,14 +82,12 @@ def main():
     spec.write_text(f'root = {HERE.as_posix()!r}\n' + SPEC.format(native=NATIVE), encoding='utf-8')
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--distpath', str(HERE / 'dist'), '--workpath', str(build), str(spec)],
                    check=True, cwd=HERE)
-    (OUT / 'worker').mkdir()
-    for w in WORKERS:
-        shutil.copy2(HERE / 'worker' / w, OUT / 'worker' / w)
-    for name in ('teresa.ico', 'DESKTOP.md', 'SECTION_SEARCH.md', 'LICENSE', 'NOTICE'):
-        shutil.copy2(HERE / name, OUT / name)
+    shutil.copy2(HERE / 'docs/SECTION_SEARCH.md', OUT / 'SECTION_SEARCH.md')
     (OUT / 'START HERE.md').write_text(START, encoding='utf-8', newline='\r\n')
-    licences = OUT / 'licences'                               # of what is packed inside
+    licences = OUT / 'licences'                               # Teresa's own, and of what is packed inside
     licences.mkdir()
+    for name in ('LICENSE', 'NOTICE'):
+        shutil.copy2(HERE / name, licences / name)
     shutil.copy2(Path(sys.base_prefix) / 'LICENSE.txt', licences / 'Python.txt')
     import numpy
     for f in Path(numpy.__file__).parent.parent.glob('numpy-*.dist-info/**/LICENSE*'):

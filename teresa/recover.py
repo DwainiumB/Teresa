@@ -329,7 +329,7 @@ def run(a):
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('ghost',type=Path,nargs='?',default=Path('start-68706.rkg'))
+    ap.add_argument('ghost',type=Path)
     ap.add_argument('--out',type=Path,default=Path(time.strftime('run-%Y%m%d-%H%M%S')))
     for name,default in dict(seed=2,passes=3,samples=256,workers=16,limit=64,last=0).items():
         ap.add_argument('--'+name,type=int,default=default)

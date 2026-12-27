@@ -1,5 +1,5 @@
 """Short WGM integration checks. Pass the Claude Kinoko checkout as argv[1] if needed."""
-import paths  # the app is one folder up
+import paths  # finds the app
 import json
 import sys
 import tempfile

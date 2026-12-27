@@ -40,14 +40,14 @@ def main():
     if not os.path.exists(os.path.join(up, "source", "host", "KHostSystem.hh")):
         sys.exit(f"Kinoko's source is not in {up}. Run  git submodule update --init  in {ROOT}\n"
                  f"(or pass --kinoko <a Kinoko checkout>)")
-    want = open(os.path.join(ROOT, "KINOKO_COMMIT")).read().strip()
+    want = open(os.path.join(HERE, "KINOKO_COMMIT")).read().strip()
     try:
         have = subprocess.check_output(["git", "-C", up, "rev-parse", "HEAD"], text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         have = None
     if have != want:
         print(f"WARNING: Kinoko is at {have or 'an unknown commit'}, the worker was written against {want[:7]}.\n"
-              f"         If it builds, run  python check.py <your ghosts>  before trusting any result.", flush=True)
+              f"         If it builds, run  python teresa/check.py <your ghosts>  before trusting any result.", flush=True)
 
     build = os.path.join(up, "build")
     lib = os.path.join(build, "liblibkinoko.a")

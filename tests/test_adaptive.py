@@ -1,4 +1,4 @@
-import paths  # the app is one folder up
+import paths  # finds the app
 from adaptive import Allocator, STAGES
 
 def probed():

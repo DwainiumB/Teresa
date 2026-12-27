@@ -3,8 +3,8 @@ rem Drag a folder of ghosts onto this file to search it. Works with the packed d
 setlocal
 cd /d "%~dp0"
 title Teresa CPU brute-forcer
-if exist "%~dp0teresa-search.exe" (set RUN="%~dp0teresa-search.exe") else (set RUN=python "%~dp0cpu_beam.py")
-if exist "%~dp0teresa-search.exe" (set CHECK="%~dp0teresa-search.exe" check) else (set CHECK=python "%~dp0check.py")
+if exist "%~dp0teresa-search.exe" (set RUN="%~dp0teresa-search.exe") else (set RUN=python "%~dp0teresa\cpu_beam.py")
+if exist "%~dp0teresa-search.exe" (set CHECK="%~dp0teresa-search.exe" check) else (set CHECK=python "%~dp0teresa\check.py")
 if not "%~1"=="" goto run_args
 echo To search, drag a folder of ghosts onto Search.bat.
 echo Or type the folder's path here and press Enter. Leave it empty to check the setup.

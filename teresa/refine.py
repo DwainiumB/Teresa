@@ -121,7 +121,7 @@ def run(args):
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('ghost',type=Path,nargs='?',default=Path('start-68714.rkg'))
+    ap.add_argument('ghost',type=Path)
     ap.add_argument('--out',type=Path,default=Path(time.strftime('run-%Y%m%d-%H%M%S')))
     ap.add_argument('--seed',type=int,default=0)
     ap.add_argument('--passes',type=int,default=2)

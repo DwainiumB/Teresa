@@ -17,8 +17,8 @@ ghost's inputs spliced in at the same place on the track. The search finds the b
 | Part | File | Job |
 | --- | --- | --- |
 | Worker | `worker/ksw.cc` (built into `ksw.exe`) | Runs one race. Loads a snapshot, plays some frames, reports the state, optionally saves a snapshot. |
-| Engine | `cpu_engine.py` | Starts one worker per core, creates the shared memory, and hands out batches of jobs. |
-| Search | `cpu_beam.py` | Decides which pieces of race to try, scores them, and keeps the best. |
+| Engine | `teresa/cpu_engine.py` | Starts one worker per core, creates the shared memory, and hands out batches of jobs. |
+| Search | `teresa/cpu_beam.py` | Decides which pieces of race to try, scores them, and keeps the best. |
 
 ```mermaid
 flowchart LR
@@ -113,7 +113,7 @@ samples, and with which random seed. The search works without a policy and that 
 
 ## The engine
 
-`CpuEngine` in `cpu_engine.py` is a thin wrapper:
+`CpuEngine` in `teresa/cpu_engine.py` is a thin wrapper:
 
 1. Creates named shared memory for the control block and job table, the input table and the result table.
 2. Starts the workers and checks that they all start in the same state.
@@ -233,7 +233,7 @@ Python the rest. 16 workers were faster than 24 on that processor.
 
 | Check | What it proves |
 | --- | --- |
-| `check.py` | A ghost replayed in a worker finishes with the time in its header. The same replay cut into 37-frame pieces and handed between workers through snapshots gives the identical state on every frame. |
+| `teresa/check.py` | A ghost replayed in a worker finishes with the time in its header. The same replay cut into 37-frame pieces and handed between workers through snapshots gives the identical state on every frame. |
 | Start-up hash | All workers begin in the same state. |
 | Ghost replay at start | Every input ghost reproduces its recorded time. |
 | Survivor replay each step | A state loaded from a snapshot behaves exactly as it did when first simulated. |
@@ -244,6 +244,6 @@ None of these involve the real game. A result is a Kinoko result until it has be
 ## Keeping it correct after a Kinoko update
 
 The worker is compiled with `-fno-access-control` so that it can copy Kinoko's private global variables. The list
-in the `Snap` struct was written against the commit named in `KINOKO_COMMIT`. If a later Kinoko keeps new state in
-a global and the list is not updated, snapshots silently go wrong. `check.py` catches this, so run it after every
+in the `Snap` struct was written against the commit named in `worker/KINOKO_COMMIT`. If a later Kinoko keeps new state in
+a global and the list is not updated, snapshots silently go wrong. `teresa/check.py` catches this, so run it after every
 update, on ghosts of the courses you search.

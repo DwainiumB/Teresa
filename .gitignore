@@ -26,9 +26,8 @@ Race/
 __pycache__/
 *.pyc
 
-# Older worker builds. ksw.exe and ksw-rail.exe are the ones in use.
+# Older worker builds. ksw.exe is the one in use.
 /worker/ksw-*.exe
-!/worker/ksw-rail.exe
 
 # Leftovers from building the C++ parts
 *.obj
@@ -38,7 +37,6 @@ __pycache__/
 *.pdb
 *.ilk
 *.tmp
-/_search_native.build*
 /build/
 
 # Logs, backups, private settings
@@ -50,11 +48,10 @@ __pycache__/
 Thumbs.db
 desktop.ini
 
-# The packed app (package.py)
+# The packed app (tools/package.py)
 /dist/
 /.pkgvenv/
 
-# Other people's ghosts never go in the repository. The two start ghosts are this tool's own output, for the tests and defaults.
+# Other people's ghosts never go in the repository. This one is the tool's own output, for the tests.
 *.rkg
-!/start-68706.rkg
-!/start-68714.rkg
+!/tests/start-68706.rkg

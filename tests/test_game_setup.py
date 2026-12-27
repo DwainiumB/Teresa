@@ -36,7 +36,7 @@ def inside(known, image, dolphin):
     try:
         wait(lambda: app.setup_window)                        # asks by itself
         app.setup_window.close()
-        app.load([HOME / 'start-68706.rkg'])                  # and again when a ghost needs it
+        app.load([HOME / 'tests/start-68706.rkg'])                  # and again when a ghost needs it
         assert app.setup_window and app.lister is None and 'game files' in app.timeline.message
         app.setup_window.close()
         app.start.invoke()

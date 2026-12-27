@@ -22,7 +22,7 @@ Open the folder with `teresa-search.exe`, type `cmd` in the address bar and pres
 Start with the ending. It is the only place where every gain counts directly. Give it 10 to 20 minutes and more than one
 `--seed`: short runs depend a lot on luck. Then use `--walk`, then single sections with `--carry`.
 
-The desktop app has it too: Ending, Section and Walk back. See `DESKTOP.md`.
+The desktop app has it too: Ending, Section and Walk back. See Help > Guide in the app.
 
 Each run gets a folder under `runs` (or `--out`): `search.log`, `checkpoint.json`, `result.json`, `TRACK-VEHICLE-best.rkg`, such as `MH-Flame-Runner-best.rkg` (the input until the finish
 gets faster), and `line-FRAME.npy` for a lead in the middle of the race. `--line line-FRAME.npy` plays that lead first and goes on from it.

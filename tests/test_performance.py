@@ -14,7 +14,7 @@ def main():
     for d,table in zip(STICK_STEPS,STICK_SHIFT):
         for x in table:
             assert table[x]==snap(max(-1.,min(1.,x+d/7)))
-    c,k,v,f=decode_rkg(str(HOME/'start-68706.rkg'))
+    c,k,v,f=decode_rkg(str(HOME/'tests/start-68706.rkg'))
     raw=raw_block(f)
     def pool():
         return search_engine(c,k,v,workers=4,slots=PrefixCache.slots)

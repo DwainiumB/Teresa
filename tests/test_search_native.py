@@ -1,5 +1,5 @@
 """Fast deterministic parity and timing checks for the optional C++ mutation kernel."""
-import paths  # the app is one folder up
+import paths  # finds the app
 from random import Random
 from statistics import median
 from time import perf_counter
@@ -8,7 +8,7 @@ import islands
 
 
 def run():
-    assert islands._search_native is not None, 'Build with python build_search.py first'
+    assert islands._search_native is not None, 'Build with python native/build.py search first'
     inputs=np.random.default_rng(108)
     src=[]
     for length in (1,2,6,32,60,80,120,160,208,320):

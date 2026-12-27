@@ -1,5 +1,5 @@
 """Compare intermediate events with Claude's float32 timing routine on WGM."""
-import paths  # the app is one folder up
+import paths  # finds the app
 import sys
 from pathlib import Path
 import numpy as np
