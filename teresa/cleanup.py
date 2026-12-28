@@ -112,7 +112,7 @@ class Ghost:
 
         A quick test sorts out what changes the run within AFTER frames. The rest is put together and raced to the end; as long as
         that differs, the first change that makes the difference is dropped. What failed is tried again in halves.
-        tidy: refuse changes that make an input switch more often. Returns the rows and column of the groups that failed."""
+        tidy: refuse changes that make an input switch more often. 'fewer': take only those that make it switch less. Returns the rows and column of the groups that failed."""
         failed = []
         while groups:
             self.snapshots()
@@ -124,12 +124,14 @@ class Ghost:
                         continue
                     part = self.line[k * EVERY:min(self.end, int(rows[-1]) + 1 + AFTER)].copy()
                     part[rows - k * EVERY, column] = values
+                    if tidy == 'fewer' and rows[-1] + 1 >= self.end:
+                        continue
                     if tidy and rows[-1] + 1 < self.end:
                         around = slice(max(0, rows[0] - 1 - k * EVERY), rows[-1] + 2 - k * EVERY)
                         before = self.line[k * EVERY:][around, column]
                         edge = int(rows[0] == k * EVERY and k > 0 and part[0, column] != self.line[k * EVERY - 1, column])
                         old = int(rows[0] == k * EVERY and k > 0 and before[0] != self.line[k * EVERY - 1, column])
-                        if switches(part[around, column]) + edge > switches(before) + old:
+                        if switches(part[around, column]) + edge + (tidy == 'fewer') > switches(before) + old:
                             continue
                     tests.append((g, o, (k - 1, k * EVERY, part, -1)))
             good = {}
@@ -218,7 +220,7 @@ def repair(data, out, workers=None):
         groups += [(rows, BUTTONS, [line[rows, BUTTONS] | A | B, line[rows, BUTTONS] & ~DRIFT]) for rows in stretches(lone & ~late)]
         failed = g.settle(groups)
         if failed:
-            rows = sorted({int(r) + 2 for f in failed for r in f[0]})
+            rows = sorted({int(r) - FIRST + 1 for f in failed for r in f[0]})     # numbered like illegal_frames()
             shown = ', '.join(map(str, rows[:8])) + (f' and {len(rows) - 8} more' if len(rows) > 8 else '')
             raise Unchanged(f'This ghost has illegal inputs on {count} frame{"s" * (count > 1)}, and the run depends on {len(rows)} of them '
                             f'(frame{"s" * (len(rows) > 1)} {shown}). Without them it is a different run, so the ghost cannot be used.')
@@ -229,8 +231,8 @@ def repair(data, out, workers=None):
 
 
 def simplify(data, out, workers=None):
-    """Take out inputs that do nothing: D-pad presses, up and down on the ground, letting go of A, and stick values in a hop
-    other than full or neutral."""
+    """Take out inputs that do nothing: D-pad presses, up and down on the ground, letting go of A, stick values in a hop
+    other than full or neutral, letting go of B in a hop, and braking."""
     with Ghost(data, workers) as g:
         if not g.finished:                                    # a ghost that goes wrong in Kinoko would lose inputs that it needs
             laps = Race.lap_times(SimpleNamespace(eng=g.eng), g.ref)
@@ -263,9 +265,18 @@ def simplify(data, out, workers=None):
             was = g.line.copy()
             if groups:
                 g.settle(groups, tidy=True)
+            # Only where the buttons change less often after it.
+            buttons = g.line[:, BUTTONS].copy()
+            groups = [(rows, BUTTONS, [buttons[rows] | A | B | DRIFT, buttons[rows] | B]) for rows in stretches(racing & hop & (buttons & B == 0))]
+            groups += [(rows, BUTTONS, [buttons[rows] & ~B | A]) for rows in stretches(racing & ~hop & (buttons & (B | DRIFT) == B))]
+            if groups:
+                g.settle(groups, tidy='fewer')
             if np.array_equal(was, g.line):
                 break
-        changed = {name: int((before[:, column] != g.line[:, column]).sum()) for name, column in (('dpad', TRICK), ('vertical', Y), ('gas', BUTTONS), ('hop', X))}
+        changed = {name: int((before[:, column] != g.line[:, column]).sum()) for name, column in (('dpad', TRICK), ('vertical', Y), ('hop', X))}
+        old, new = before[:, BUTTONS], g.line[:, BUTTONS]
+        held, let = (new & B) > (old & B), (new & B) < (old & B)
+        changed.update(hold=int(held.sum()), brake=int(let.sum()), gas=int(((old != new) & ~held & ~let).sum()))
         result = dict(file=None, **changed, frames=int((before != g.line).any(1).sum()), finished=g.finished,
                       switches=[sum(switches(line[FIRST:g.end, c]) for c in range(4)) for line in (before, g.line)])
         if result['frames']:
@@ -281,7 +292,7 @@ def told(kind, r):
         return f'Illegal inputs replaced on {r["frames"]} {"frame" if r["frames"] == 1 else "frames"}' + (f' ({", ".join(parts)})' if parts else '') + '. The run is the same in Kinoko.'
     if not r['frames']:
         return 'No input could be taken out without changing the run.'
-    names = dict(dpad='D-pad', vertical='up/down on the ground', gas='A let go for nothing', hop='stick in hops')
+    names = dict(dpad='D-pad', vertical='up/down on the ground', gas='A let go for nothing', hop='stick in hops', hold='B held through hops', brake='braking replaced with A')
     return (f'Inputs simplified on {r["frames"]:,} frames, and the run is the same in Kinoko.\n' + '\n'.join(f'{names[k]}: {r[k]:,} frames' for k in names if r[k])
             + f'\nInput changes in the whole ghost: {r["switches"][0]:,} before, {r["switches"][1]:,} now.')
 

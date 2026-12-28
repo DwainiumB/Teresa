@@ -108,6 +108,33 @@ def main(root):
         n = len(state['parts'])
         assert S.main(['--resume', str(out), '--seconds', '4']) == 0
         assert len(attempts(out)['parts']) >= n and 'could not be read' not in (out / 'search.log').read_text()
+        # On from that attempt: its inputs come first, and the lead is still the one over the ghost.
+        part = attempts(out)['parts'][-1]
+        first, row = decode_rkg(str(out / part['file']))[3], part['frame']
+        out2 = trial('next', '--line', str(out / part['file']), '--from', str(row), '--to', str(row + 60), '--repeat', '--seconds', '8')
+        state = attempts(out2)
+        assert state['base'] == 'base.rkg' and (out2 / 'base.rkg').read_bytes() == (out / part['file']).read_bytes()
+        assert decode_rkg(str(out2 / state['parts'][-1]['file']))[3][:S.GO + row - S.FRAME] == first[:S.GO + row - S.FRAME]
+        assert f"{part['lead']:+.1f}"[:3] in (out2 / 'search.log').read_text().split('ahead of the ghost')[0]
+        assert S.main(['--resume', str(out2), '--seconds', '3']) == 0 and (out2 / 'search.log').read_text().count('Going on from another run') == 2
+        # Any frame of a run that does not finish can be searched, but not its ending.
+        lines = decode_rkg(str(ghost))
+        broken = Path(folder) / 'broken.rkg'
+        broken.write_bytes(S.encode_rkg(*lines[:3], [f if i < S.GO + 5000 else (1, 0, 1., 0.) for i, f in enumerate(lines[3][:S.GO + 5600])], 104983))
+        race = S.Race(broken, 2, 64, show=True)
+        try:
+            assert race.open and race.finish == S.GO + 5600 and S.overview(race)['finished'] is False and len(race.laps) == 2
+        finally:
+            race.eng.close()
+        out3 = Path(folder) / 'open'
+        assert S.main([str(broken), '--from', '4900', '--to', '5000', '--pop', '512', '--islands', '4', '--seconds', '3', '--repeat', '--out', str(out3)]) == 0
+        assert json.loads((out3 / 'checkpoint.json').read_text())['history'][0]['no_finish']
+        for args in (['--last', '130'], ['--from', '4900', '--to', '6200']):
+            try:
+                S.main([str(broken), *args, '--out', str(Path(folder) / 'never')])
+                raise AssertionError(args)
+            except ValueError as error:
+                assert 'does not finish' in str(error) or 'inputs end' in str(error), error
     print('PASSED')
 
 

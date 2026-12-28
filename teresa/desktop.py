@@ -57,6 +57,8 @@ GOALS = {
 }
 LAPS = ('Fastest', 'Lap 1', 'Lap 2', 'Lap 3')
 MIDDLE = ('Section', 'Section + carry')          # end before the finish
+LOADED = 'The loaded ghost'
+UNFINISHED = 'This ghost does not finish the race, so only its sections and laps can be searched. Choose Section or Fastest lap.'
 SECTION = {k: v[1] + v[2] for k, v in GOALS.items() if k != 'Whole race'}
 TIPS = dict(
     strategy='Adaptive gives more time to whatever is finding gains.\nAuto repeats Beam, Refine and Recovery. The others repeat one method.',
@@ -481,6 +483,8 @@ class Desktop:
         self.illegal = set()                                   # listed ghosts whose illegal inputs were not replaced yet
         self.course = self.character = self.vehicle = 0
         self.viewer = None                                     # the search viewer, once it was opened
+        self.starts = {}                                       # what a search can go on from: shown name -> ghost file
+        self.ran = None                                        # the settings of the run on screen. While they stay the same it can be continued
         self.exact = None                                      # exact time of the loaded ghost, known once the race is read
         self.locked = self.destroyed = self.closing = self.stopped = False
         self.heartbeat = self.stamp = self.timer = 0
@@ -683,6 +687,9 @@ class Desktop:
             self.field(self.more_fields, *args)
         self.values['strategy'].trace_add('write', lambda *_: (self.layout(), hasattr(self, 'stats') and self.render(False)))
         self.values['lap'].trace_add('write', lambda *_: hasattr(self, 'stats') and self.render(False))
+        for key, value in self.values.items():
+            if key != 'seconds':
+                value.trace_add('write', lambda *_: hasattr(self, 'begin_box') and self.controls())
         for key in ('last_rows', 'from_row', 'to_row', 'walk_row', 'lap', 'lap_rows'):
             self.values[key].trace_add('write', lambda *_: self.show_region())
 
@@ -730,6 +737,16 @@ class Desktop:
         self.ghost_info.pack(side='left', padx=8)
         self.library = ttk.Combobox(ghost, state='readonly', width=42)
         self.library.bind('<<ComboboxSelected>>', self.choose)
+        self.begin = tk.Frame(ghost)                           # packed by show_starts() once there is a choice
+        text = label(self.begin, 'Go on from')
+        text.pack(side='left', padx=(0, 5))
+        self.values['begin'] = tk.StringVar(value=LOADED)
+        self.begin_box = ttk.Combobox(self.begin, textvariable=self.values['begin'], state='readonly', width=30)
+        self.begin_box.pack(side='left')
+        self.values['begin'].trace_add('write', lambda *_: hasattr(self, 'table') and self.controls())
+        self.begin_box.bind('<<ComboboxSelected>>', lambda e: self.begin_box.selection_clear())
+        for part in (text, self.begin_box):
+            Tip(part, 'The run whose inputs the next search begins with. Its result is always\ncompared with the loaded ghost. Click a line of the results to choose that one.')
         split = ttk.PanedWindow(self.root, orient='vertical')
         split.pack(fill='both', expand=True, padx=8, pady=(0, 6))
         race = tk.Frame(split)
@@ -782,6 +799,7 @@ class Desktop:
             self.table.heading(col, text=col, anchor=anchor)
             self.table.column(col, width=96, anchor=anchor)
         self.table.pack(fill='both', expand=True)
+        self.table.bind('<ButtonRelease-1>', lambda e: self.table.identify_row(e.y) and self.start_here())
         self.table.bind('<Double-1>', lambda e: self.table.identify_row(e.y) and self.save_as())
         self.table.tag_configure('record', foreground=GREEN)
 
@@ -887,10 +905,43 @@ class Desktop:
             raise ValueError(f'"{title}" must be between {minimum} and {maximum}.')
         return n
 
-    @staticmethod
-    def to_finish(row, finish):
+    def to_finish(self, row, finish):
         """A section ending this late is searched to the finish, scored on the real time."""
-        return row >= finish - 40
+        return row >= finish - 40 and self.timeline.data['finished']
+
+    def chosen(self):
+        """Every setting that makes it another run. The time limit does not."""
+        goal = self.goal()
+        keys = [k for k in ('workers', 'seed', *GOALS[goal][1], *GOALS[goal][2]) if k in self.values]
+        return goal, self.values['strategy'].get(), self.values['begin'].get(), *(self.values[k].get().strip() for k in keys)
+
+    def goes_on(self):
+        """Start continues the run on screen, because nothing was changed since."""
+        return self.locked and self.ran == self.chosen()
+
+    # Section attempts of all runs with the loaded ghost, to go on from.
+    def show_starts(self):
+        self.begin_box.config(values=[LOADED, *self.starts])
+        if self.starts:
+            self.begin.pack(side='right', padx=(8, 0))
+        else:
+            self.begin.pack_forget()
+
+    def add_start(self, r):
+        """Offer a result of this run and choose it."""
+        name = f"Section to {r['frame']}, {r['lead']:.3f} ms ahead" if 'frame' in r else f"{clock(r['ms'])}, {'best' if self.history[0].get('no_finish') else f'{crossing(self.history[0]) - crossing(r):.3f} ms faster'}"
+        self.starts[name] = self.folder / r['file']
+        self.show_starts()
+        self.values['begin'].set(name)
+
+    def start_here(self):
+        """A clicked line of the results is what the next search goes on from."""
+        chosen = self.table.selection()
+        if self.proc or not chosen or not self.section() or self.goal() == 'Fastest lap':
+            return
+        if chosen[0] == '0':
+            return self.values['begin'].set(LOADED)
+        self.add_start(self.parts[int(chosen[0][4:])] if chosen[0].startswith('part') else self.history[int(chosen[0])])
 
     def chosen_lap(self):
         """(lap number, its last frame, its exact ms) for Fastest lap. None if the ghost does not complete that lap."""
@@ -914,7 +965,7 @@ class Desktop:
             return (a, b) if a is not None and FRAME <= a < b else None
         a, b = dict(zip(GOALS, ((FRAME, finish), (finish - (get('last_rows') or finish), finish), (get('from_row'), get('to_row')), (get('from_row'), get('to_row')),
                                 (get('walk_row'), finish))))[goal]
-        if goal == 'Ending' and self.locked and self.metrics.get('first_row'):
+        if goal == 'Ending' and self.goes_on() and self.metrics.get('first_row'):
             a = self.metrics['first_row'] + FRAME
         if goal in MIDDLE and b is not None and self.to_finish(b, finish):
             b = finish
@@ -931,7 +982,7 @@ class Desktop:
             text = f'Lap {lap[0]}, {clock(math.ceil(lap[2]))}'
             return text + (f': frames {found[0]} to the end of the lap at {found[1]} ({(found[1] - found[0]) / 59.94:.1f} s)' if found else '')
         if found:
-            size = f'Frames {found[0]} to ' + ('the finish' if found[1] == self.timeline.data['finish'] else str(found[1])) + f' ({(found[1] - found[0]) / 59.94:.1f} s)'
+            size = f'Frames {found[0]} to ' + ('the finish' if found[1] == self.timeline.data['finish'] and self.timeline.data['finished'] else str(found[1])) + f' ({(found[1] - found[0]) / 59.94:.1f} s)'
             return 'Whole race' if goal == 'Whole race' else size
         return {**dict.fromkeys(MIDDLE, 'Drag here to choose a section'), 'Walk back': 'Click here to choose how far back'}.get(goal, '')
 
@@ -941,7 +992,7 @@ class Desktop:
             self.timeline_text.config(text=self.region_text())
 
     def can_pick(self):
-        return bool(self.source and not self.proc and not self.locked and self.section())
+        return bool(self.source and not self.proc and self.section())
 
     def pick(self, a, b):
         """A click or drag on the timeline."""
@@ -967,8 +1018,13 @@ class Desktop:
                '--seed', self.number('seed', 'Random seed', 0, 2147483647), '--minutes', self.number('minutes', 'Minutes per search', .05, 1440, float),
                '--pop', self.number('pop', 'Tries per round', 96, 32768)]
         data = self.timeline.data
-        if goal != 'Fastest lap' and data and not data['finished']:
-            raise ValueError('This ghost does not finish the race, so only its laps can be searched. Choose Fastest lap.')
+        if goal not in ('Fastest lap', 'Section') and data and not data['finished']:
+            raise ValueError(UNFINISHED)
+        start = self.starts.get(self.values['begin'].get())
+        if start and goal != 'Fastest lap':
+            if not start.is_file():
+                raise ValueError(f'{start} is not there any more. Choose another run to go on from.')
+            cmd += ['--line', str(start)]
         if goal == 'Fastest lap':
             if data and not self.chosen_lap():
                 raise ValueError('The ghost does not complete this lap. Choose another one.')
@@ -1007,7 +1063,7 @@ class Desktop:
         state(self.open, not running)
         self.library.config(state='disabled' if running else 'readonly')
         state(self.simple, ready)
-        state(self.start, ready, text='Running' if running else 'Continue run' if self.locked else 'Start')
+        state(self.start, ready, text='Running' if running else 'Continue run' if self.goes_on() else 'Start')
         state(self.pause, running and not self.pending, text='Resume' if paused else 'Pause')
         state(self.stop, running and self.pending != 'stop')
         state(self.export, bool(self.history))
@@ -1016,13 +1072,14 @@ class Desktop:
             self.show_folder.pack(side='left', after=self.simple)
         else:
             self.show_folder.pack_forget()
-        self.goal_box.config(state='disabled' if running or self.locked else 'readonly')
+        self.goal_box.config(state='disabled' if running else 'readonly')
+        self.begin_box.config(state='disabled' if running or self.goal() in ('Whole race', 'Fastest lap') else 'readonly')
         file, search = self.menus['File'], self.menus['Search']
         for menu, name, on in ((file, 'Open ghost…', not running), (file, 'Saved runs…', not running), (file, 'Game files…', not running),
                                (file, 'Export selected…', self.history), (file, 'Simplify inputs…', ready), (file, 'Open run folder', self.folder and self.folder.exists()),
                                (search, 'Start', ready), (search, 'Pause', running and not self.pending), (search, 'Stop', running and self.pending != 'stop'),
                                (search, 'New run from best', not running and self.locked and len(self.history) > 1),
-                               *((search, name, not running and not self.locked) for name in GOALS)):
+                               *((search, name, not running) for name in GOALS)):
             self.menu_on[name] = bool(on)
             if self.dark:                                     # Tk gives disabled lines a white shadow, so they are only grey and do nothing
                 look = {} if on else dict(foreground='#777777', activeforeground='#777777', activebackground='#2a2a2a')
@@ -1031,7 +1088,7 @@ class Desktop:
                 menu.entryconfig(name, state='normal' if on else 'disabled', foreground='', activeforeground='', activebackground='')
         for key, w in self.inputs.items():
             normal = 'readonly' if isinstance(w, ttk.Combobox) else 'normal'
-            w.config(state='disabled' if running or (self.locked and key != 'seconds') else normal)
+            w.config(state='disabled' if running else normal)
 
     # ------------------------------------------------------------ game files
     def game_setup(self):
@@ -1107,6 +1164,9 @@ class Desktop:
             self.viewer.forget()
         self.exact = None
         self.folder, self.locked, self.history, self.parts, self.metrics, self.sampler = None, False, [], [], {}, None
+        self.starts, self.ran = {}, None
+        self.values['begin'].set(LOADED)
+        self.show_starts()
         self.ghost_info.config(text=', '.join((COURSES.get(h['course'], 'Unknown track'), CHARACTERS.get(h['character'], '?'),
                                                VEHICLES.get(h['vehicle'], '?'), clock(h['timeMs']))))
         self.badge.config(text='Ready', fg=FG)
@@ -1239,8 +1299,9 @@ class Desktop:
             self.timeline.set(data)
             self.exact = data['exact_ms']
             if not data['finished'] and not self.locked:
-                self.set_goal('Fastest lap')
-                self.note.config(text='This ghost does not finish the race, so its laps are searched instead.')
+                if self.goal() not in ('Section', 'Fastest lap'):
+                    self.set_goal('Fastest lap' if data['lap_ms'] else 'Section')
+                self.note.config(text='This ghost does not finish the race. Its sections' + (' and laps' if data['lap_ms'] else '') + ' can be searched.')
             self.render(False)
         except ValueError as exc:
             self.timeline.set(None, f'The race could not be read: {exc}')
@@ -1395,9 +1456,14 @@ class Desktop:
             if strategy == 'Section' and state['settings'].get('carry'):                 # saved before the two were apart
                 strategy = 'Section + carry'
             self.values['strategy'].set(strategy)
+            if state.get('base'):
+                self.starts['The start of this run'] = folder / Path(state['base']).name
+                self.show_starts()
+                self.values['begin'].set('The start of this run')
             self.snapshot(state)
+            self.ran = self.chosen()
             self.badge.config(text='Saved', fg=FG)
-            self.note.config(text='Settings are fixed for a saved run. Only the time limit can change.')
+            self.note.config(text='Continue run goes on with this run. Change a setting to start a new one with the same ghost.')
             self.show_region()
             self.controls()
         except Exception as exc:
@@ -1411,11 +1477,12 @@ class Desktop:
             return self.game_setup()
         try:
             seconds = parse_time(self.values['seconds'].get())
-            if not self.section() and not self.locked and self.timeline.data and not self.timeline.data['finished']:
-                raise ValueError('This ghost does not finish the race, so only its laps can be searched. Choose Fastest lap.')
+            going_on = self.goes_on()
+            if not self.section() and not going_on and self.timeline.data and not self.timeline.data['finished']:
+                raise ValueError(UNFINISHED)
             cmd, opts = child('section' if self.section() else 'race')
             folder = self.folder
-            if self.locked:
+            if going_on:
                 cmd += ['--resume', str(self.folder)]
             elif self.section():
                 folder = RUNS / datetime.now().strftime('desktop-section-%Y%m%d-%H%M%S-%f')
@@ -1432,7 +1499,10 @@ class Desktop:
                     cmd.append('--wide')
             if seconds:
                 cmd += ['--seconds', str(seconds)]
-            self.folder = folder
+            if not going_on:                                   # the results of the last run stay in its folder
+                self.history, self.parts, self.metrics, self.locked = [], [], {}, False
+                self.table.delete(*self.table.get_children())
+            self.folder, self.ran = folder, self.chosen()
             self.panel = tempfile.TemporaryDirectory(prefix='teresa-ui-')
             self.ipc = Path(self.panel.name)
             (self.ipc / 'command').write_text('run')
@@ -1543,6 +1613,10 @@ class Desktop:
         self.pending = ''
         ended = self.section() and not self.stopped
         saved = len(self.history) > 1
+        if self.goal() in MIDDLE and (self.parts or saved):   # the next section goes on from here
+            self.add_start(self.history[-1] if saved and (self.goal() != 'Section' or not self.parts) else self.parts[-1])
+        if self.locked:
+            self.ran = self.chosen()
         self.badge.config(text='Error' if code else 'Finished' if ended else 'Stopped', fg=RED if code else FG)
         self.stage.config(text='')
         if code:
@@ -1550,9 +1624,9 @@ class Desktop:
         elif ended and self.last_note and not self.last_note.startswith('Searching'):
             self.note.config(text=self.last_note)
         else:
-            self.note.config(text=f"{len(self.parts)} section attempt{'s' if len(self.parts) > 1 else ''} saved, the last {self.parts[-1]['lead']:.3f} ms ahead at frame {self.parts[-1]['frame']}. No faster finish from it yet."
+            self.note.config(text=f"{len(self.parts)} section attempt{'s' if len(self.parts) > 1 else ''} saved, the last {self.parts[-1]['lead']:.3f} ms ahead at frame {self.parts[-1]['frame']}. Choose the next section to go on from it."
                              if self.parts and not saved else 'Saved. Export the ghost, continue this run, or start a new run from the best.' if saved
-                             else f'No faster {"lap" if self.goal() == "Fastest lap" else "finish"} yet. Continue this run, or load the ghost again to try something else.')
+                             else f'No faster {"lap" if self.goal() == "Fastest lap" else "finish"} yet. Continue this run, or change the settings and start again.')
         self.render(False)
         self.controls()
         if code and not self.closing:
@@ -1572,14 +1646,19 @@ class Desktop:
         if flap:
             lap = self.chosen_lap()
             start = dict(ms=math.ceil(lap[2]), exact_ms=lap[2]) if lap else None
+        open_end = bool(self.history and self.history[-1].get('no_finish') or not self.history and not flap and self.timeline.data and not self.timeline.data['finished'])
         row = self.history[-1] if self.history else start      # before a run, the loaded ghost is the best one
-        if row:
+        if open_end:
+            self.stats['best'].config(text='Does not finish yet')
+        elif row:
             # The shown time is the exact one rounded up, so the next one down starts at the whole millisecond below.
             ms = row['ms']
             self.stats['best'].config(text=f'Best {"lap " if flap else ""}{clock(ms)}, {crossing(row) - ms + 1:.3f} ms to {clock(ms - 1)}')
         else:
             self.stats['best'].config(text='Best time')
-        if self.history:
+        if self.history and self.history[0].get('no_finish'):
+            self.stats['gain'].config(text='Time saved', fg=FG)
+        elif self.history:
             self.stats['gain'].config(text=f"Saved {gain:.4f} ms from {clock(self.history[0]['ms'])}", fg=GREEN if gain > 0 else FG)
         else:
             self.stats['gain'].config(text='Time saved', fg=FG)
@@ -1614,7 +1693,8 @@ class Desktop:
             for i, r in enumerate(self.history):
                 step = crossing(self.history[i - 1]) - crossing(r) if i else 0
                 lines.append((r['seconds'], str(i), (duration(r['seconds']) if i else 'Start', r['stage'].capitalize() if i else 'Your ghost',
-                    clock(r['ms']), f'{step:.4f} ms' if i else '—', f'{initial - crossing(r):.4f} ms' if i else '—'),
+                    'No finish' if r.get('no_finish') else clock(r['ms']), f'{step:.4f} ms' if i and not self.history[i - 1].get('no_finish') else '—',
+                    f'{initial - crossing(r):.4f} ms' if i and not self.history[0].get('no_finish') else '—'),
                     ('record',) if i and i == len(self.history) - 1 else ()))
             for i, r in enumerate(self.parts):
                 lines.append((r['seconds'], f'part{i}', (duration(r['seconds']), f"Section to {r['frame']}", clock(r['ms']) if r['ms'] else 'No finish',

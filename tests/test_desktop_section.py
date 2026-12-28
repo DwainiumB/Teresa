@@ -141,7 +141,7 @@ def main(root_folder):
             table = app.runs_window.table
             assert len(table.get_children()) == 2 and 'Ending' in table.item(table.get_children()[0], 'values')
             app.runs_window.go.invoke()
-            assert app.folder == folder and not app.can_pick()
+            assert app.folder == folder and app.start.cget('text') == 'Continue run'
             assert app.locked and app.values['strategy'].get() == 'Ending' and app.values['last_rows'].get() == '130'
             ui.fd.asksaveasfilename = lambda **kw: str(Path(tmp) / 'export.rkg')
             app.export.invoke()
@@ -181,7 +181,49 @@ def main(root_folder):
             assert src.is_file() and 'section-' in app.export_name(src, r)
             app.export.invoke()
             assert (Path(tmp) / 'export.rkg').read_bytes() == src.read_bytes()
-            folder = app.folder
+            # After Stop everything can be changed. The next section goes on from the last attempt, and the ghost stays loaded.
+            folder, box = app.folder, app.values['begin']
+            assert app.start.cget('text') == 'Continue run' and box.get().startswith('Section to') and app.begin.winfo_ismapped()
+            assert str(app.inputs['from_row'].cget('state')) == 'normal' and str(app.goal_box.cget('state')) == 'readonly' and app.can_pick()
+            w = app.begin_box
+            assert w.winfo_width() >= w.winfo_reqwidth() and app.ghost_info.winfo_width() >= app.ghost_info.winfo_reqwidth()
+            app.table.selection_set('0')
+            app.start_here()
+            assert box.get() == ui.LOADED and app.start.cget('text') == 'Start' and '--line' not in app.section_command()
+            app.table.selection_set(last)
+            app.start_here()
+            assert app.start.cget('text') == 'Continue run'
+            attempt, first = src, app.parts[-1]
+            app.values['from_row'].set(str(first['frame']))
+            app.values['to_row'].set(str(first['frame'] + 80))
+            cmd = app.section_command()
+            assert app.start.cget('text') == 'Start' and cmd[cmd.index('--line') + 1] == str(attempt), cmd
+            app.start.invoke()
+            assert not app.parts and app.folder != folder and app.source == source.resolve()
+            wait(lambda: app.parts, 40)
+            app.stop.invoke()
+            wait(lambda: app.proc is None)
+            assert app.parts[-1]['frame'] > first['frame'] and len(app.starts) >= 2 and app.source == source.resolve()
+            assert (app.folder / 'base.rkg').read_bytes() == attempt.read_bytes() and (app.folder / 'input.rkg').read_bytes() == source.read_bytes()
+            second, chained = app.folder, app.folder / app.parts[-1]['file']
+            app.load([source])
+            assert not app.starts and box.get() == ui.LOADED
+            app.open_run(second)
+            assert box.get() == 'The start of this run' and app.start.cget('text') == 'Continue run'
+            # An attempt that does not finish can be loaded too, and searched up to the end of its inputs.
+            if app.parts[-1]['ms'] is None:
+                app.load([chained])
+                wait(lambda: app.timeline.data)
+                assert app.goal() == 'Section' and not app.timeline.data['finished'] and app.timeline.data['finish'] > 6500, app.timeline.data['finish']
+                assert app.stats['best'].cget('text') == 'Does not finish yet' and 'the finish' not in app.region_text()
+                app.values['from_row'].set(str(first['frame'] + 100))
+                app.values['to_row'].set(str(first['frame'] + 200))
+                app.start.invoke()
+                wait(lambda: app.metrics.get('sections', 0) > 2)
+                app.stop.invoke()
+                wait(lambda: app.proc is None)
+                assert app.table.item('0', 'values')[2] == 'No finish'
+                print('unfinished ghost searched')
             app.load([source])
             app.open_run(folder)
             assert app.goal() == 'Section' and app.values['max_off'].get() == '30.0' and app.table.exists(last), app.goal()

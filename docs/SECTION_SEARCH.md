@@ -32,9 +32,9 @@ The desktop app has it too: Ending, Section, Section + carry, Walk back and Fast
 
 Each run gets a folder under `runs` (or `--out`): `search.log`, `checkpoint.json`, `result.json`, `TRACK-VEHICLE-best.rkg`, such as `MH-Flame-Runner-best.rkg` (the input until the finish
 gets faster), and `section-FRAME-ahead-1.234ms.rkg` for each better attempt at a section: its inputs up to that frame, then the ghost's own.
-With `-no-finish` in the name the rest does not work out after it. That file has no time of its own, so it shows the ghost's. `--line FILE.rkg` goes on from an attempt.
+With `-no-finish` in the name the rest does not work out after it. That file has no time of its own, so it shows the ghost's. `--line FILE.rkg` goes on from an attempt: its inputs come before the section, and the lead is still measured against the ghost. The new section should begin at or soon after the end of the last one. A ghost that does not finish works too, for sections up to where its inputs end.
 
-Faster finishes are saved while the search runs. Ctrl+C stops it and keeps them. `--resume RUN` goes on from the best ghost, `--repeat`
+Faster finishes are saved while the search runs. Ctrl+C stops it and keeps them. `--resume RUN` goes on from the best ghost (a section from its last attempt), `--repeat`
 keeps searching an ending or a section with new random numbers, and `--seconds` limits the whole run.
 
 ## What it does, and the WGM lesson behind it

@@ -79,7 +79,7 @@ def app(flap):
             for goal in ('Ending', 'Whole race'):             # these need a finished race
                 a.set_goal(goal)
                 a.start.invoke()
-                assert a.proc is None and 'Choose Fastest lap' in errors.pop()
+                assert a.proc is None and 'Choose Section or Fastest lap' in errors.pop()
             a.set_goal('Fastest lap')
             for key, value in (('lap_rows', '120'), ('workers', '8'), ('pop', '1024'), ('seconds', '6s')):
                 a.values[key].set(value)

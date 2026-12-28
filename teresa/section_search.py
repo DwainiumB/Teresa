@@ -6,6 +6,7 @@
     python teresa/section_search.py GHOST.rkg --from 5670 --to 5890 --carry     ... and take the lead on to the finish
     python teresa/section_search.py GHOST.rkg --walk 5940                  from the ending back to frame 5940, step by step
     python teresa/section_search.py GHOST.rkg --lap 2 --last 130           the last 130 frames of lap 2, scored on that lap's time
+    python teresa/section_search.py GHOST.rkg --line ATTEMPT.rkg --from 5890 --to 6010     on from an attempt, still scored against GHOST
     python teresa/section_search.py --resume RUN_FOLDER                    go on from the best ghost of an earlier run
 
 Frames are numbered from the first input in the ghost file, the start of the countdown: GO is frame 240. Inside this file, and in
@@ -185,8 +186,8 @@ class Race:
     """The reference ghost, its trajectory, and the workers."""
 
     def __init__(self, ghost, workers, pop, rows=MAX_ROWS, lap=None, show=False):
-        """lap: None = the race time counts. 1 to 3 = that lap's time counts, 0 = the ghost's fastest lap. show: only for a
-        look at the ghost, so one that completes a lap but not the race is fine too."""
+        """lap: None = the race time counts. 1 to 3 = that lap's time counts, 0 = the ghost's fastest lap. show: a look at the
+        ghost, or a section of it, so it need not finish the race. Then `finish` is where its inputs end, and there is no time."""
         self.head = parse_rkg(ghost.read_bytes())
         if self.head["laps"] != 3 or self.head["driftAuto"] or not self.head["timeMs"]:
             raise ValueError("Use a completed manual-drift three-lap ghost")
@@ -207,21 +208,28 @@ class Race:
                 self.exact = float(self.ref[self.finish, EXACT])
                 if math.ceil(self.exact) != self.head["timeMs"] and lap is None:
                     raise ValueError(f"Header says {self.head['timeMs']} ms, Kinoko gives {self.exact}")
-            elif not self.laps:
-                raise ValueError("The ghost does not complete a lap in Kinoko")
             elif lap is None and not show:
-                raise ValueError("The ghost does not finish the race in Kinoko. Only its laps can be searched: use Fastest lap (--lap)")
+                raise ValueError("The ghost does not finish the race in Kinoko. Only a section (--from and --to) or its laps (--lap) can be searched")
             if lap is not None:
+                if not self.laps:
+                    raise ValueError("The ghost does not complete a lap in Kinoko")
                 self.lap = lap or min(self.laps, key=lambda n: self.laps[n][3] - math.ceil(self.laps[n][1]))
                 if self.lap not in self.laps:
                     raise ValueError(f"The ghost does not complete lap {self.lap} in Kinoko")
-            if lap is not None or not self.finished:
+            self.open = lap is None and not self.finished
+            if self.open:
+                self.finish = int(np.flatnonzero(self.inputs.any(1)).max(initial=0)) + 1
+                self.exact = float(self.head["timeMs"])      # a finish only has to beat the time in the file
+                if self.finish < GO + 80:
+                    raise ValueError("The ghost's inputs end at the start of the race")
+            if lap is not None:
                 self.start_row, start, self.finish, self.exact = self.laps[self.lap or max(self.laps)]
                 self.start_ms = math.ceil(start)
                 self.exact -= self.start_ms
             self.end_ms = self.exact + self.start_ms         # race time at which the scored part ends
             self.lines = self.eng.checkpoint_lines()
-            self.last_cp = self.before_finish()
+            self.last_cp = None if self.open else self.before_finish()
+            self.room = len(self.ref) - 1 if self.open else self.finish      # sections must end before this row
             self.eng.make_slots(4)
         except BaseException:
             self.eng.close()
@@ -309,9 +317,9 @@ class Race:
                     quality[r] = q
         return quality
 
-    def snap(self, row, reach=60):
-        """A gate in the air, a drift or a boost gives leads that are gone right after. Move it to a steady row."""
-        q = self.gates()
+    def snap(self, row, reach=60, last=None):
+        """A gate in the air, a drift or a boost gives leads that are gone right after. Move it to a steady row, up to `last`."""
+        q = self.gates()[:None if last is None else max(row, last) + 1]
         best = max(range(max(1, row - 5), min(len(q), row + reach + 1)), key=lambda r: (q[r], -abs(r - row)), default=row)
         return (best, int(q[best])) if row < len(q) and q[best] > q[row] else (row, int(q[min(row, len(q) - 1)]))
 
@@ -434,7 +442,7 @@ class Gate:
         self.end = GO + row + self.after + 6
         self.tail = 40 + self.after
         self.base = row * P
-        if self.end >= race.finish:
+        if self.end >= race.room:
             raise ValueError("The section ends too close to the finish: search to the finish instead")
 
     def cross(self, rows, k):
@@ -617,6 +625,7 @@ class Search:
     def __init__(self, race, a, say, control, found, ahead):
         self.race, self.a, self.say, self.control, self.found, self.ahead = race, a, say, control, found, ahead
         self.runs = 0
+        self.own_items = False                                # items stay where the searched line has them, not the ghost
 
     def search(self, line, start, goal, seeds=(), minutes=None, flat=None, title="", lock_items=None, seed=0, focus=None):
         """Evolve rows start.. of `line`. Returns (new line, gain in ms on the goal's own scale)."""
@@ -637,7 +646,7 @@ class Search:
         base = np.concatenate([line, np.zeros((max(0, end + 1 - len(line)), 4), np.int32)])[:end + 1]
         start_rows = race.play(base, A, dest=0)                # snapshot 0 = the state before the section
         lock = isinstance(goal, (Gate, Early)) if lock_items is None else lock_items
-        items = race.inputs[A:B + 1, BUTTONS] & 4 if lock else None
+        items = (base if self.own_items else race.inputs)[A:B + 1, BUTTONS] & 4 if lock else None
         rng = random.Random((a.seed << 20) + seed)
         ground = (flags(race.ref[A:B + 1]) & (GROUND | HOP)) > 0
         landings = [i for i in range(9, W) if ground[i] and not ground[i - 8:i].any()]
@@ -906,7 +915,7 @@ class Session:
         tries = [self.shifted(line, row, k) for k in ((0, n) if n else (0,))]           # a whole frame ahead: also its inputs that much earlier
         ends = [self.race.result(t) for t in tries]
         exact, end, full = min(((x, e, t) for (x, e), t in zip(ends, tries)), key=lambda r: math.inf if r[0] is None else r[0])
-        raw = to_raw(full if end is None else full[:end + 1])
+        raw = to_raw(full[:len(self.race.inputs) - 40 if end is None else end + 1])
         sticks = raw[:, 1:3].copy().view(np.float32)
         frames = [(int(b), int(t), float(x), float(y)) for (b, t), (x, y) in zip(raw[:, [0, 3]], sticks)]
         ms = None if exact is None else math.ceil(exact)
@@ -965,12 +974,45 @@ class Session:
     def gate(self, stop):
         return Gate(self.race, stop, not self.a.loose, self.a.after, self.a.side_free, self.a.push, self.a.max_off, self.a.max_angle)
 
+    def go_on(self, line, start):
+        """Search on from another run than the ghost, such as a section attempt. The ghost stays what everything is scored against.
+
+        After its own part an attempt goes on with the ghost's inputs. They fit best as many frames early as the attempt is ahead."""
+        race, k, last = self.race, GO + start, len(self.race.inputs) - 40
+        used = int(np.flatnonzero(line.any(1)).max(initial=0)) + 1                       # a saved run stops at its finish
+        def rest(n):                                          # only the ghost's inputs, n frames early, are left
+            stop = min(used, last - n)
+            return k < stop and np.array_equal(line[k:stop], race.inputs[k + n:stop + n])
+        tried, now = {None: line}, next((n for n in range(120) if rest(n)), None)
+        if now is not None:
+            e = k
+            while e > GO + 60 and np.array_equal(line[e - 1], race.inputs[e - 1 + now]):
+                e -= 1
+            lead = race.lead(race.play(line), min(e, k) - 1 - GO)[0]
+            for n in {0, max(0, int((lead + 1.5) // P))}:
+                if n < 120:
+                    tried[n] = self.shifted(line, e - 1 - GO, n)
+        def fits(item):
+            n, other = item
+            rows = race.play(other)
+            lead, off = race.lead(rows, start - 1)
+            left = n is not None and rows[k - 1, MI] != race.ref[min(k - 1 + n, len(race.ref) - 1), MI]      # an item would be left out or used twice
+            return left, off > 40, -round(lead, 1), -(n or 0), n is not None
+        line = min(tried.items(), key=fits)[1]
+        rows = race.play(line)
+        lead, off = race.lead(rows, start - 1)
+        if off > 600:
+            near = next((r for r in range(start - 1, 60, -1) if race.lead(rows, r)[1] < 40), None)
+            raise ValueError(f"The run to go on from is nowhere near the ghost at frame {start + FRAME}. " + (f"Start by frame {near + 1 + FRAME}, where it still is." if near else "Choose another one."))
+        self.line, self.s.own_items = line, True
+        self.say(f"Going on from another run: at frame {start + FRAME} it is {lead:+.3f} ms ahead of the ghost, {off:.1f} units off its line.")
+
     def section_on(self, start, stop, line=None):
         """The same section until stopped. Every search has new random numbers and goes on from the best attempt."""
         self.note("section", f"Searching frames {start + FRAME} to {stop + FRAME} until you stop it.")
-        best, goal = 0., self.gate(stop)
+        best, goal, base = 0., self.gate(stop), self.line
         while True:
-            new, gain = self.s.search(self.race.inputs, start, goal, seeds=[line] if line is not None else [], title="section", seed=self.next_seed())
+            new, gain = self.s.search(base, start, goal, seeds=[line] if line is not None else [], title="section", seed=self.next_seed())
             if gain > best:
                 best, line = gain, new
 
@@ -1069,7 +1111,7 @@ def overview(race):
 
 def list_rows(race):
     q = race.gates()
-    print(f"GO on frame {FRAME}, {'finish' if race.finished else 'last completed lap ends'} on frame {race.finish - GO + FRAME}. Good frames are on the ground, straight, not in a hop, drift or boost.")
+    print(f"GO on frame {FRAME}, {'finish' if race.finished else 'the race is not finished, the inputs end'} on frame {race.finish - GO + FRAME}. Good frames are on the ground, straight, not in a hop, drift or boost.")
     for n, (_, start, row, end) in sorted(race.laps.items()):
         print(f"Lap {n}: {clock(math.ceil(end) - math.ceil(start))}, ends on frame {row - GO + FRAME}")
     names = {3: "good", 2: "usable (boost running)"}
@@ -1099,7 +1141,8 @@ def options(argv=None):
     ap.add_argument("--carry", action="store_true", help="after a section: carry its lead to the finish")
     ap.add_argument("--list", action="store_true", help="show good frames for sections and stop")
     ap.add_argument("--json", action="store_true", help="--list: everything about the race as JSON, for the desktop app")
-    ap.add_argument("--line", type=Path, help="a section-FRAME-....rkg of an earlier run (or an old line-FRAME.npy): go on from it")
+    ap.add_argument("--line", type=Path, help="a section-FRAME-....rkg of an earlier run, or any other run of this track and kart: "
+                    "search on from it. The ghost stays what the search is scored against")
     g = ap.add_argument_group("search")
     g.add_argument("--minutes", type=float, default=10, help="limit per search (default 10)")
     g.add_argument("--flat", type=float, default=4, help="stop a search after this long without a gain (default 4)")
@@ -1183,14 +1226,20 @@ def resumed(a):
         entry = state["history"][-1]
         if state["version"] != 1 or state["kind"] != "section" or Path(entry["file"]).name != entry["file"]:
             raise ValueError
+        saved = state["settings"]
+        if saved["to"] != "finish" and not saved["carry"]:    # sections stay scored against the ghost they began with
+            entry = state["history"][0]
+        for e in (state["history"][-1], entry):
+            if sha256((a.resume / Path(e["file"]).name).read_bytes()).hexdigest() != e["sha256"]:
+                raise ValueError("The saved ghost has changed")
         ghost = a.resume / entry["file"]
-        if sha256(ghost.read_bytes()).hexdigest() != entry["sha256"]:
-            raise ValueError("The saved ghost has changed")
+        # A faster finish found since is that other run already, improved.
+        line = a.resume / Path(state["base"]).name if state.get("base") and (saved["to"] != "finish" or len(state["history"]) == 1) else None
         if (a.resume / "STOP").exists():
             raise ValueError("Remove the STOP marker before restarting this run")
     except (OSError, KeyError, ValueError) as error:
         sys.exit(f"ERROR: {error if type(error) is ValueError and str(error) else 'This folder holds no section search checkpoint'}")
-    b = argparse.Namespace(**state["settings"], resume=a.resume, seconds=a.seconds, out=a.resume, ghost=ghost, line=None, list=False, state=state)
+    b = argparse.Namespace(**state["settings"], resume=a.resume, seconds=a.seconds, out=a.resume, ghost=ghost, line=line, list=False, state=state)
     return b
 
 
@@ -1209,7 +1258,7 @@ def main(argv=None):
     try:
         signal.signal(signal.SIGINT, lambda *_: setattr(control, "halted", True))
         CpuEngine.budget = control
-        race = Race(a.ghost.resolve(), a.workers, a.pop, 0 if a.list else MAX_ROWS, a.lap, a.list)
+        race = Race(a.ghost.resolve(), a.workers, a.pop, 0 if a.list else MAX_ROWS, a.lap, a.list or a.stop is not None and not a.carry)
         if a.lap is not None:
             a.lap = race.lap
             a.settings.update(lap=race.lap)                    # a resumed run stays on the same lap
@@ -1219,13 +1268,15 @@ def main(argv=None):
         last = race.finish - GO
         for name in ("start", "walk"):
             if getattr(a, name) is not None and not 10 <= getattr(a, name) <= last - 10:
-                raise ValueError(f"Frames must be between {FRAME + 10} and {FRAME + last - 10}. GO is frame {FRAME}, the {'lap ends' if race.lap else 'finish is'} {'on ' if race.lap else ''}frame {FRAME + last}")
+                raise ValueError(f"Frames must be between {FRAME + 10} and {FRAME + last - 10}. GO is frame {FRAME}, the {'lap ends on' if race.lap else 'inputs end on' if race.open else 'finish is'} frame {FRAME + last}")
         if a.last is not None:
             if not 10 <= a.last <= last - 10:
                 raise ValueError(f"The last frames must be between 10 and {last - 10}")
             a.start, a.last = last - a.last, None             # a resumed run keeps the same first row
             a.settings.update(start=a.start, last=None, last_rows=last - a.start)
-        if a.stop is not None and a.stop >= last - 40:        # nothing left to carry: score it on the finish itself
+        if race.open and a.stop > last:
+            raise ValueError(f"The section must end by frame {FRAME + last}, where the inputs end")
+        if a.stop is not None and not race.open and a.stop >= last - 40:        # nothing left to carry: score it on the finish itself
             print(f"Frame {a.stop + FRAME} is at the finish (frame {last + FRAME}): searching from frame {a.start + FRAME} to the finish", flush=True)
             a.stop, a.carry = None, False
             a.settings.update(to="finish", carry=False)
@@ -1238,14 +1289,18 @@ def main(argv=None):
             (out / "input.rkg").write_bytes(data)
             state = dict(version=1, kind="section", strategy=plan_name(a), settings=a.settings, options=dict(workers=a.workers, seed=a.seed),
                          history=[dict(file="input.rkg", ms=math.ceil(race.exact), exact_ms=race.exact, sha256=sha256(data).hexdigest(),
-                                       stage="input", seconds=0)])
+                                       stage="input", seconds=0, **(dict(no_finish=True) if race.open else {}))])
+            if a.line:                                        # a copy, so that the run can be resumed
+                state["base"] = "base" + a.line.suffix.lower()
+                (out / state["base"]).write_bytes(a.line.read_bytes())
         lock = (out / ".session.lock").open("a+b")
         lock.seek(0)
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             raise ValueError("Another process is using this run") from None
-        save_best(out, a.ghost.read_bytes())
+        best = state["history"][-1]
+        save_best(out, (out / best["file"]).read_bytes())
         log = (out / "search.log").open("a", encoding="utf8")
 
         def say(text):
@@ -1253,8 +1308,10 @@ def main(argv=None):
             log.write(text + "\n")
             log.flush()
 
-        say(f"{a.ghost.name}: {'lap %d in ' % race.lap if race.lap else ''}{clock(math.ceil(race.exact))}, exact {race.exact:.4f}, {'ends' if race.lap else 'finish'} on frame {last + FRAME}. Output: {out}")
+        say(f"{a.ghost.name}: " + ("does not finish, inputs end on frame" if race.open else f"{'lap %d in ' % race.lap if race.lap else ''}{clock(math.ceil(race.exact))}, exact {race.exact:.4f}, {'ends' if race.lap else 'finish'} on frame") +
+            f" {last + FRAME}. Output: {out}")
         s = Session(race, a, out, say, control, state)
+        s.best = min(s.best, best["exact_ms"])
         s.checkpoint()
         if a.line:
             if a.line.suffix.lower() == ".rkg":
@@ -1264,8 +1321,9 @@ def main(argv=None):
                 q = np.array([[b, t, round(x * 7), round(y * 7)] for b, t, x, y in frames], np.int32)
             else:
                 q = legal(np.load(a.line))
-            s.line = race.inputs.copy()
-            s.line[:len(q)] = q[:len(s.line)]
+            line = race.inputs * (a.line.suffix.lower() != ".rkg")                # old files end with the section
+            line[:len(q)] = q[:len(line)]
+            s.go_on(line, a.start if a.start is not None else a.walk)
         try:
             if a.walk is not None:
                 s.walk(a.walk)
@@ -1274,17 +1332,17 @@ def main(argv=None):
                 while a.repeat:
                     s.ending(a.start)
             else:
-                row, q = (a.stop, race.gates()[min(a.stop, last - 1)]) if a.exact_row else race.snap(a.stop)
+                row, q = (a.stop, race.gates()[min(a.stop, last - 1)]) if a.exact_row else race.snap(a.stop, last=race.room - GO - (0 if a.loose else a.after) - 7)
                 if row != a.stop:
                     say(f"The section now ends on frame {row + FRAME} instead of {a.stop + FRAME}: steadier, so the lead is easier to trust")
                 if q < 2:
                     say("WARNING: no calm frame near the end of this section. A lead measured in a drift, hop or flight often vanishes.")
                 if a.repeat:
-                    line = s.line if a.line else None
+                    line = None
                     if a.resume and state.get("parts"):       # go on from the last attempt
                         try:
                             frames = decode_rkg(str(out / Path(state["parts"][-1]["file"]).name))[3]
-                            line = race.inputs.copy()
+                            line = race.inputs * 0
                             got = np.array([[b, t, round(x * 7), round(y * 7)] for b, t, x, y in frames], np.int32)[:len(line)]
                             line[:len(got)] = got
                         except (OSError, ValueError) as error:

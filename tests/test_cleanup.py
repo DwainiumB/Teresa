@@ -3,6 +3,7 @@
     python tests/test_cleanup.py [FOLDER WITH THE KINOKO SAMPLES]          (about 40 s)"""
 from paths import HOME
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -105,6 +106,8 @@ def main(samples):
             cleanup.repair(needs, tmp / 'no.rkg', 4)
             raise AssertionError('repaired')
         except cleanup.Unchanged as exc:
+            shown = [int(n) for n in re.findall(r'\d+', str(exc).split('(frame')[1].split(')')[0])]
+            assert shown[0] in illegal_frames(decode_rkg_bytes(needs, check=False)[3]), exc         # both count from the start of the countdown
             assert 'the run depends on' in str(exc) and not (tmp / 'no.rkg').exists(), exc
 
         # Simplify: put useless inputs in, and they must all go.
@@ -127,6 +130,34 @@ def main(samples):
         r3 = cleanup.simplify(flap.read_bytes(), tmp / 'f.rkg')
         assert not r3['finished'] and r3['gas'] and same(play(flap.read_bytes()), play((tmp / 'f.rkg').read_bytes())), r3
         print('simplified', r, r3, flush=True)
+
+        # Letting go of B in the middle of a hop and braking for nothing both go. What is left switches less often.
+        state = cleanup.Ghost(original, 2)
+        with state as g:
+            hop = np.append((cleanup.flags(g.ref) & cleanup.HOP) > 0, np.zeros(len(g.line) - g.end, bool))
+            line, runs = g.line.copy(), []
+            for i in np.flatnonzero(hop[1:-3] & hop[2:-2] & hop[3:-1]) + 2:
+                if (line[i - 1:i + 2, 0] & 11 == 11).all():
+                    runs.append((i, 1))                       # B and the drift let go for one frame
+            for i in range(rkg.GO_FRAME + 200, g.end - 50, 25):
+                if not hop[i - 5:i + 8].any() and (line[i - 5:i + 8, 0] == 1).all():
+                    runs.append((i, 3))                       # A and B without a drift
+            quiet = []
+            for i, value in runs:
+                other = line[:g.end].copy()
+                other[i, 0] = value
+                quiet.append((i, value, g.whole([np.vstack([other, line[g.end:]])])[0]))
+        hops, brakes = ([i for i, v, ok in quiet if ok and v == value][:3] for value in (1, 3))
+        assert hops and brakes, quiet
+        def fiddle(line):
+            for i in hops:
+                line[i][0] = 1
+            for i in brakes:
+                line[i][0] = 3
+        fiddly = dirty(ghost, fiddle)
+        r4 = cleanup.simplify(fiddly, tmp / 'g.rkg', 4)
+        assert r4['hold'] == len(hops) and r4['brake'] == len(brakes) and same(play((tmp / 'g.rkg').read_bytes()), base), (r4, hops, brakes)
+        assert (tmp / 'g.rkg').read_bytes() == (tmp / 'c.rkg').read_bytes() and 'B held through hops' in cleanup.told('simplify', r4)
 
         # The command line never writes over a file.
         cmd = [sys.executable, '-B', str(HOME / 'teresa/teresa_search.py')]

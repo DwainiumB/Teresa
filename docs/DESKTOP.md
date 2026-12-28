@@ -41,6 +41,16 @@ Turn the mouse wheel over it to zoom in, which makes single frames easier to hit
 
 A lead in the middle of the race is not a faster finish yet. Section saves each better attempt as a ghost anyway, so you can watch it: its inputs up to the end of the section, then those of your ghost. They are in the table as "Section to" a frame, with the lead there, and in the run folder as `section-1987-ahead-1.202ms.rkg`. "No finish" means that the old inputs do not work out after it. Such a ghost shows the time of your old one.
 
+To improve one section after another:
+
+1. Load your ghost and search the first section. Press Stop when it is good enough.
+2. **Go on from**, beside the ghost's name, now shows the last attempt. Click another line of the results to go on from that one instead.
+3. Choose the next section, beginning at or soon after the end of the last one, and press Start.
+
+Each new attempt holds all the sections before it. The ghost you loaded stays loaded, and every lead is measured against it. Choose "The loaded ghost" to begin with its own inputs again. The list is emptied when you load another ghost.
+
+You can also load a ghost that does not finish. Section can search any part of it, up to where its inputs end.
+
 **More settings** has two limits for where the section ends: **Max distance off line** and **Max angle off**. Up to there a difference costs nothing, and anything beyond does not count. Tight limits keep leads that are easier to carry on. Left empty, there is no fixed limit, but every bit away from the line costs a little time.
 
 ## Watch search
@@ -69,7 +79,7 @@ The time limit is in minutes; `90s`, `10m` and `2h` also work, and 0 means no li
 
 When a search ends or you stop it, **Open folder** appears under the results and opens the folder of that run.
 
-**File > Saved runs** lists earlier runs from the app, newest first. You can also drop a run folder on the window. A saved run keeps its settings; only the time limit can change. Continuing a section run starts new searches from its best ghost with new random numbers.
+**File > Saved runs** lists earlier runs from the app, newest first. You can also drop a run folder on the window. **Continue run** goes on with the run on screen, with new random numbers. As soon as you change a setting other than the time limit, the button says **Start** and makes a new run with the same ghost.
 
 **New run from best** loads the best ghost of this run as a new starting point, so you can improve another part of the race.
 
@@ -87,6 +97,10 @@ Searches leave many inputs that do nothing, which makes a ghost hard to read and
 - Up and down on the stick while on the ground.
 - Letting go of A.
 - Stick values in a hop other than full left, full right or neutral.
+- Letting go of B in the middle of a hop.
+- Braking (B without a drift), with or without A. It becomes just A.
+
+The last two are only changed where the buttons then switch less often.
 
 Every change is replayed, and kept only if the kart does exactly the same on every frame up to the finish. It usually takes a few seconds. The time does not change.
 
@@ -96,7 +110,7 @@ Both this and the repair compare runs in Kinoko only. Play the ghost in Dolphin 
 
 - The numbers are in the status bar. Best shows how much is missing to the next whole millisecond, also before a search starts.
 - While one of the deep searches runs, the progress bar shows how far the current search is. "Tries count" is the share of runs that finish the section properly.
-- A best score at a frame is a lead in the middle of the race. Only a faster finish enters the list, and an unfinished lead is not picked up when you continue.
+- A best score at a frame is a lead in the middle of the race. It is not a faster finish yet.
 - Every listed ghost was replayed in Kinoko to its time. That does not check it in Dolphin.
 
 Runs are saved in the `runs` folder beside the app.
