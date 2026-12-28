@@ -19,6 +19,11 @@ Open the folder with `teresa-search.exe`, type `cmd` in the address bar and pres
 
 `--lap` also takes ghosts that complete the lap but not the race.
 
+Two more commands change a ghost's inputs without changing its run. Each writes a new file, next to the ghost or at `--out`:
+
+    teresa-search repair GHOST.rkg                                        replace illegal inputs with legal ones
+    teresa-search simplify GHOST.rkg                                      take out inputs that do nothing
+
 Start with the ending. It is the only place where every gain counts directly. Give it 10 to 20 minutes and more than one
 `--seed`: short runs depend a lot on luck. Then use `--walk`, then single sections with `--carry`.
 

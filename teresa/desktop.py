@@ -1,6 +1,7 @@
 """Teresa desktop: pick a ghost, pick what to improve, watch the verified gains."""
 import ctypes
 from datetime import datetime
+from hashlib import sha256
 import json
 import math
 import os
@@ -19,7 +20,7 @@ from cpu_beam import clock, default_workers
 import gamefiles
 from names import CHARACTERS, COURSES, VEHICLES, ghost_name
 from refine import best_name
-from rkg import IllegalInputs, decode_rkg_bytes, parse_rkg
+from rkg import decode_rkg_bytes, illegal_frames, parse_rkg
 from section_search import FRAME
 from win import Drops, MenuBar, app_mode, title_bar, windows_dark
 
@@ -376,8 +377,9 @@ class GameSetup:
 class Desktop:
     def __init__(self, root):
         self.root = root
-        self.source = self.folder = self.proc = self.panel = self.drops = self.lister = self.sampler = self.setup_window = self.runs_window = self.guide_window = self.bar_paint = None
+        self.source = self.folder = self.proc = self.panel = self.drops = self.lister = self.cleaner = self.simple_folder = self.sampler = self.setup_window = self.runs_window = self.guide_window = self.bar_paint = None
         self.history, self.files, self.metrics = [], [], {}
+        self.illegal = set()                                   # listed ghosts whose illegal inputs were not replaced yet
         self.exact = None                                      # exact time of the loaded ghost, known once the race is read
         self.locked = self.destroyed = self.closing = self.stopped = False
         self.heartbeat = self.stamp = self.timer = 0
@@ -513,6 +515,7 @@ class Desktop:
         file.add_command(label='Saved runs…', command=when('Saved runs…', self.browse_run))
         file.add_separator()
         file.add_command(label='Export selected…', accelerator='Ctrl+E', command=when('Export selected…', self.save_as))
+        file.add_command(label='Simplify inputs…', command=when('Simplify inputs…', self.simplify))
         file.add_command(label='Open run folder', command=when('Open run folder', self.open_folder))
         file.add_separator()
         file.add_command(label='Game files…', command=when('Game files…', self.game_setup))
@@ -635,6 +638,9 @@ class Desktop:
         self.again = button(row, 'New run from best', self.from_best, width=18)
         self.again.pack(side='left', padx=4)
         Tip(self.again, 'Loads the best ghost of this run as a new starting point,\nso you can improve another part of the race.')
+        self.simple = button(row, 'Simplify inputs…', self.simplify, width=16)
+        self.simple.pack(side='left', padx=(0, 4))
+        Tip(self.simple, 'Takes out inputs that do nothing and saves the result as a new ghost.\nThe run stays exactly the same. Uses the selected line, or the loaded ghost before a search.')
         self.show_folder = button(row, 'Open folder', self.open_folder, width=12)      # packed by controls() once a search has ended
         Tip(self.show_folder, 'Opens the folder of this run, with its best ghost.')
         self.progress = ttk.Progressbar(row, length=130, maximum=1)
@@ -815,22 +821,23 @@ class Desktop:
 
         def state(widget, on, **more):
             widget.config(state='normal' if on else 'disabled', **more)
-        ready = bool(self.source and not running)
+        ready = bool(self.source and not running and not self.cleaner and self.source not in self.illegal)
         state(self.open, not running)
         self.library.config(state='disabled' if running else 'readonly')
+        state(self.simple, ready)
         state(self.start, ready, text='Running' if running else 'Continue run' if self.locked else 'Start')
         state(self.pause, running and not self.pending, text='Resume' if paused else 'Pause')
         state(self.stop, running and self.pending != 'stop')
         state(self.export, bool(self.history))
         state(self.again, bool(not running and self.locked and len(self.history) > 1))
         if not running and self.folder and self.folder.exists():
-            self.show_folder.pack(side='left', after=self.again)
+            self.show_folder.pack(side='left', after=self.simple)
         else:
             self.show_folder.pack_forget()
         self.goal_box.config(state='disabled' if running or self.locked else 'readonly')
         file, search = self.menus['File'], self.menus['Search']
         for menu, name, on in ((file, 'Open ghost…', not running), (file, 'Saved runs…', not running), (file, 'Game files…', not running),
-                               (file, 'Export selected…', self.history), (file, 'Open run folder', self.folder and self.folder.exists()),
+                               (file, 'Export selected…', self.history), (file, 'Simplify inputs…', ready), (file, 'Open run folder', self.folder and self.folder.exists()),
                                (search, 'Start', ready), (search, 'Pause', running and not self.pending), (search, 'Stop', running and self.pending != 'stop'),
                                (search, 'New run from best', not running and self.locked and len(self.history) > 1),
                                *((search, name, not running and not self.locked) for name in GOALS)):
@@ -878,7 +885,7 @@ class Desktop:
         files = []
         for p in paths:
             files.extend(sorted(p.glob('*.rkg')) if p.is_dir() else [p])
-        good, illegal = [], None
+        good, illegal = [], set()
         for p in dict.fromkeys(files):
             try:
                 if p.suffix.lower() != '.rkg' or p.stat().st_size > 1024 * 1024:
@@ -887,16 +894,15 @@ class Desktop:
                 h = parse_rkg(data)
                 if h['driftAuto'] or h['laps'] != 3 or not h['timeMs']:
                     continue
-                decode_rkg_bytes(data, p)
+                if illegal_frames(decode_rkg_bytes(data, p, check=False)[3]):
+                    illegal.add(p.resolve())                  # replaced when it is chosen
                 good.append((p.resolve(), h))
-            except IllegalInputs as exc:
-                illegal = exc
             except Exception:
                 continue
         if not good:
-            mb.showerror('This ghost cannot be used', str(illegal) if illegal else 'Choose a three-lap .rkg ghost driven with manual drift.')
+            mb.showerror('This ghost cannot be used', 'Choose a three-lap .rkg ghost driven with manual drift.')
             return
-        self.files = good
+        self.files, self.illegal = good, illegal
         self.library.config(values=[p.name for p, h in good])
         self.library.current(0)
         if len(good) > 1:
@@ -912,6 +918,7 @@ class Desktop:
         i = self.library.current()
         if i < 0 or self.proc:
             return
+        self.end_clean()
         self.source, h = self.files[i]
         self.exact = None
         self.folder, self.locked, self.history, self.metrics, self.sampler = None, False, [], {}, None
@@ -931,11 +938,102 @@ class Desktop:
             self.timeline.set(None, 'The race shows here once the game files are set up.')
             self.game_setup()
             return
+        if self.source in self.illegal:
+            mark = sha256(self.source.read_bytes()).hexdigest()[:8]
+            out = RUNS / 'repaired' / f'{self.source.stem}-repaired-{mark}.rkg'
+            return self.use_repaired(self.source, out) if out.is_file() else self.clean('repair', self.source, out)
         self.timeline.set(None, 'Reading the race…')
         cmd, opts = child('section')
         self.listing = tempfile.TemporaryFile()                # a pipe would fill up and block
         self.lister = subprocess.Popen([*cmd, str(self.source), '--list', '--json', '--workers', '1'],
                                        stdout=self.listing, stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONIOENCODING='utf-8'), **opts)
+
+    # ------------------------------------------- repair and simplify (cleanup.py)
+    def clean(self, kind, src, out):
+        """Start one of the two in the background. cleaned() goes on when it is done."""
+        self.end_clean()
+        cmd, opts = child(kind)
+        self.clean_log = tempfile.TemporaryFile()
+        self.cleaner = subprocess.Popen([*cmd, str(src), '--out', str(out), '--json'], stdout=self.clean_log, stderr=subprocess.STDOUT,
+                                        env=dict(os.environ, PYTHONIOENCODING='utf-8'), **opts)
+        self.clean_job = kind, src, out
+        if kind == 'repair':
+            self.timeline.set(None, 'Replacing illegal inputs…')
+        self.note.config(text='This ghost has illegal inputs. Looking for legal ones that give the same run…' if kind == 'repair'
+                         else 'Looking for inputs that do nothing. This can take a minute…')
+        self.controls()
+
+    def end_clean(self):
+        if self.cleaner:
+            self.cleaner.kill()
+            self.cleaner.wait()
+            self.clean_log.close()
+            if self.simple_folder:
+                self.simple_folder.cleanup()
+        self.cleaner = self.simple_folder = None
+
+    def use_repaired(self, src, out):
+        i = next(i for i, (path, _) in enumerate(self.files) if path == src)
+        self.files[i] = out.resolve(), self.files[i][1]
+        self.library.config(values=[p.name for p, h in self.files])
+        self.library.current(i)
+        self.choose()
+        self.note.config(text='This ghost had illegal inputs. Using the repaired copy: ' + out.name)
+
+    def cleaned(self):
+        kind, src, out = self.clean_job
+        self.clean_log.seek(0)
+        text = self.clean_log.read().decode('utf8', 'replace').strip()
+        failed = self.cleaner.returncode
+        self.clean_log.close()
+        self.cleaner = None
+        last = text.splitlines()[-1].removeprefix('ERROR: ') if text else 'It ended unexpectedly.'
+        result = None if failed else json.loads(last)
+        if kind == 'repair':
+            if failed:
+                self.timeline.set(None, 'This ghost cannot be used.')
+                self.note.config(text='The illegal inputs could not be replaced. Load another ghost.')
+                self.controls()
+                return mb.showerror('This ghost cannot be used', last)
+            self.use_repaired(src, out)
+            return mb.showinfo('Illegal inputs replaced', f'{result["text"]}\n\nYour file is unchanged. Teresa uses a repaired copy:\n{out}')
+        folder, self.simple_folder = self.simple_folder, None
+        try:
+            self.controls()
+            if failed:
+                self.note.config(text='The inputs could not be simplified.')
+                return mb.showerror('Simplify inputs', last)
+            self.note.config(text=result['text'].splitlines()[0])
+            if not result['file']:
+                return mb.showinfo('Simplify inputs', result['text'])
+            mb.showinfo('Simplify inputs', result['text'] + '\n\nNow choose where to save the new ghost.')
+            dst = fd.asksaveasfilename(initialfile=self.simple_name, defaultextension='.rkg', filetypes=[('Ghost', '*.rkg')])
+            if not dst:
+                return self.note.config(text='The simplified ghost was not saved.')
+            if self.folder and Path(dst).resolve().parent == self.folder.resolve():
+                raise ValueError('Choose a folder outside this run.')
+            shutil.copyfile(out, dst)
+            self.note.config(text='Saved ' + Path(dst).name)
+        except Exception as exc:
+            mb.showerror('Simplify inputs', str(exc))
+        finally:
+            folder.cleanup()
+
+    def simplify(self):
+        if not self.source or self.proc or self.cleaner or self.source in self.illegal:
+            return
+        if not gamefiles.game_root():
+            return self.game_setup()
+        src, name = self.source, self.source.stem
+        if self.history:
+            src, r = self.selected()
+            if not src:
+                return
+            name = Path(self.export_name(src, r)).stem
+        self.simple_name = name + '-simple.rkg'
+        folder = tempfile.TemporaryDirectory(prefix='teresa-simple-', ignore_cleanup_errors=True)
+        self.clean('simplify', src, Path(folder.name) / self.simple_name)
+        self.simple_folder = folder
 
     def end_scan(self):
         if self.lister:
@@ -1091,7 +1189,7 @@ class Desktop:
                 raise ValueError('This checkpoint cannot be read.')
             source = folder / 'input.rkg'
             self.load([source])
-            if self.source != source.resolve():
+            if self.source != source.resolve() or self.source in self.illegal:      # one with illegal inputs starts afresh, repaired
                 return
             self.locked, self.folder = True, folder
             if state.get('kind') == 'section':
@@ -1197,6 +1295,8 @@ class Desktop:
                 self.theme()                                  # Windows was switched meanwhile
             if self.lister is not None and self.lister.poll() is not None:
                 self.scanned()
+            if self.cleaner is not None and self.cleaner.poll() is not None:
+                self.cleaned()
             if self.setup_window:
                 self.setup_window.poll()
             if self.proc is not None:
@@ -1329,15 +1429,23 @@ class Desktop:
         lap = 'flap-' if self.goal() == 'Fastest lap' else ''
         return ghost_name(parse_rkg(src.read_bytes()), f'{lap}{s // 60}m{s % 60:02d}s{ms:03d}')
 
-    def save_as(self):
+    def selected(self):
+        """The ghost file of the selected line and its record."""
         selected = self.table.selection()
         if not selected:
-            return
+            return None, None
         r = self.history[int(selected[0])]
         src = self.folder / r['file']
         if (src.name not in ('input.rkg', f"best-{r['ms']}.rkg", best_name(r['ms'], r.get('exact_ms', 0)))
                 or src.resolve().parent != self.folder.resolve()):
-            return mb.showerror('Export', 'This run names a file that does not belong to it.')
+            mb.showerror('Export', 'This run names a file that does not belong to it.')
+            return None, None
+        return src, r
+
+    def save_as(self):
+        src, r = self.selected()
+        if not src:
+            return
         dst = fd.asksaveasfilename(initialfile=self.export_name(src, r), defaultextension='.rkg', filetypes=[('Ghost', '*.rkg')])
         if dst:
             try:
@@ -1356,6 +1464,7 @@ class Desktop:
             self.send('stop')
             return
         self.end_scan()
+        self.end_clean()
         if self.setup_window and self.setup_window.drops:
             self.setup_window.drops.close()
         if self.drops:

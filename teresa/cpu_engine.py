@@ -198,6 +198,7 @@ class CpuEngine:
         p.stdin.flush()
         return np.array(self._reply(p, "feat"), np.float64)
 
+    as_is = False  # Only cleanup.py sets it, to see how a ghost with illegal inputs runs before it replaces them.
     budget = None  # Set only during a serial benchmark trial.
 
     def run(self, n, batch=None, *, balance=False):
@@ -217,10 +218,11 @@ class CpuEngine:
             # Let the shared queue assign long or uneven work one job at a time.
             # Pair only short, uniform jobs when there are many per worker.
             batch=2 if (not balance and n>=4*self.workers and self._jobs['frames'][0]<64) else 1
-        # Every search goes through here, so no illegal input is ever raced. encode_rkg applies the same rule, so a
+        # Every search goes through here, so none ever races an illegal input. encode_rkg applies the same rule, so a
         # saved ghost is what was raced.
         used = self._jobs[:n]
-        legal(self.inputs[:int((used['in_ofs'] + used['frames']).max())])
+        if not self.as_is:
+            legal(self.inputs[:int((used['in_ofs'] + used['frames']).max())])
         before = self.frames_run
         struct.pack_into("<qqq", self._ctl, 0, 0, n, batch)
         t = time.perf_counter()

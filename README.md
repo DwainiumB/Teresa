@@ -38,6 +38,8 @@ Teresa has been tested so that it doesn't produce illegal inputs, see: [Drift Bu
 ```
 teresa-search section GHOST.rkg --last 130 --minutes 20
 teresa-search race my_ghosts
+teresa-search repair GHOST.rkg
+teresa-search simplify GHOST.rkg
 teresa-search check my_ghosts
 ```
 

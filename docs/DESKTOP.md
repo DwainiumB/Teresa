@@ -56,7 +56,20 @@ The best ghost is also in the run folder, named after its track and vehicle: `MH
 
 ## Legal inputs only
 
-The game sets the hop/drift input itself, and only while A and B (or R) are both held. Every search follows that rule, and so does every saved ghost. A ghost that already breaks it is refused, with the first frame where it happens. Every stick direction is allowed: the Wii Wheel reaches them all, but the GameCube controller cannot reach the outer corners.
+The game sets the hop/drift input itself, and only while A and B (or R) are both held. Every search follows that rule, and so does every saved ghost. When you load a ghost that breaks it, Teresa looks for legal inputs that give exactly the same run: A and B held with the drift, or no drift. If that works, it tells you and uses a repaired copy from `runs\repaired`. Your own file stays as it is. If the run needs its illegal inputs, the ghost cannot be used, and Teresa names the frames. Every stick direction is allowed: the Wii Wheel reaches them all, but the GameCube controller cannot reach the outer corners.
+
+## Simplify inputs
+
+Searches leave many inputs that do nothing, which makes a ghost hard to read and to work on by hand. **Simplify inputs** takes them out and asks where to save the new ghost. It uses the selected line, or the loaded ghost before a search. It tries to remove:
+
+- D-pad presses.
+- Up and down on the stick while on the ground.
+- Letting go of A.
+- Stick values in a hop other than full left, full right or neutral.
+
+Every change is replayed, and kept only if the kart does exactly the same on every frame up to the finish. It usually takes a few seconds. The time does not change.
+
+Both this and the repair compare runs in Kinoko only. Play the ghost in Dolphin before you share it.
 
 ## Reading the results
 

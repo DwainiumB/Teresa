@@ -8,6 +8,7 @@ COUNTDOWN_START_FRAME frames in which inputs do nothing, and control starts at G
 from functools import lru_cache
 import os
 import struct
+import zlib
 
 import numpy as np
 
@@ -187,6 +188,18 @@ def encode_rkg(course: int, character: int, vehicle: int, frames, finish_time_ms
     return ghost
 
 
+def replace_inputs(data, frames):
+    """The ghost file `data` with other inputs. Its header stays: time, lap times, Mii."""
+    h = parse_rkg(data)
+    body = encode_rkg(h["course"], h["character"], h["vehicle"], frames, h["timeMs"])[RKG_HEADER_SIZE:]
+    faces, sticks, tricks = struct.unpack_from(">HHH", body)
+    header = bytearray(data[:RKG_HEADER_SIZE])
+    header[0xC] &= ~8                                        # not compressed
+    header[0xE:0x10] = struct.pack(">H", 8 + 2 * (faces + sticks + tricks))
+    ghost = bytes(header) + body
+    return ghost[:-4] + struct.pack(">I", zlib.crc32(ghost[:-4]))
+
+
 def _rle_decode_frames(data: bytes, count: int, trick: bool = False):
     """Inverse of _rle_encode's packing. Expands `count` (value, duration) tuples, each 2 bytes,
     into a flat per-frame list of raw values (see KPadGhostButtonsStream::readFrame)."""
@@ -251,8 +264,8 @@ def decode_rkg(path: str):
         return decode_rkg_bytes(f.read(),path)
 
 
-def decode_rkg_bytes(data, path='<memory>'):
-    """Decode the same immutable bytes used as the replay cache key."""
+def decode_rkg_bytes(data, path='<memory>', check=True):
+    """Decode the same immutable bytes used as the replay cache key. check: refuse illegal inputs."""
     if data[0:4] != b"RKGD":
         raise ValueError(f"{path} is not an RKG file (missing RKGD magic)")
 
@@ -291,10 +304,10 @@ def decode_rkg_bytes(data, path='<memory>'):
         stick_y = ((dir_byte & 0xF) - 7) / 7.0
         frames.append((buttons, trick, stick_x, stick_y))
 
-    bad = illegal_frames(frames)
+    bad = illegal_frames(frames) if check else []
     if bad:
         raise IllegalInputs(f"This ghost has illegal inputs on {len(bad)} frame{'s' if len(bad) > 1 else ''} (first on frame {bad[0]}): "
-                            "inputs no controller can make, such as a drift without A and B held. It cannot be used.")
+                            "inputs no controller can make, such as a drift without A and B held. teresa-search repair can often replace them.")
     return course, character, vehicle, frames
 
 

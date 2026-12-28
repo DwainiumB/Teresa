@@ -2,6 +2,8 @@
 
     teresa-search race GHOST.rkg ...         whole race (optimizer.py)
     teresa-search section GHOST.rkg ...      an ending, a section or a walk back (section_search.py)
+    teresa-search repair GHOST.rkg           replace illegal inputs if the run stays the same (cleanup.py)
+    teresa-search simplify GHOST.rkg         take out inputs that do nothing (cleanup.py)
     teresa-search game DISC_IMAGE            set up the game files (gamefiles.py)
     teresa-search check [GHOSTS]             see whether everything is in place (check.py)
 
@@ -26,6 +28,12 @@ def main():
             return optimizer.run(optimizer.options())
         except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
             return str(error)
+    if name in ('repair', 'simplify'):
+        import cleanup
+        try:
+            return cleanup.main(name)
+        except (ValueError, OSError, RuntimeError) as error:
+            return f'ERROR: {error}'
     if name == 'game':
         import gamefiles
         return gamefiles.main()
