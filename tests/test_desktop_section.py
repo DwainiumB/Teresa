@@ -46,7 +46,7 @@ def main(root_folder):
             return abs(int(app.values[key].get()) - row) <= 8     # a pixel is several rows
         try:
             app.load([source])
-            root.geometry('1000x600+2200+40')
+            root.geometry('1040x600+2200+40')
             app.load([source, ui.HOME / 'tests/start-68706.rkg'])   # with the ghost list, the tightest case
             assert len(app.files) == 2
             for name, (_, own, extra) in ui.GOALS.items():
@@ -69,17 +69,17 @@ def main(root_folder):
             wait(lambda: app.timeline.data)
             data = app.timeline.data
             assert not app.history and ' ms to 1:44.982' in app.stats['best'].cget('text'), app.stats['best'].cget('text')
-            assert data['go'] == 413 and data['finish'] == 6706 and data['laps'] == [2513, 4642] and data['items'] == [502, 6067, 6629], data['items']
+            assert data['go'] == 240 and data['finish'] == 6533 and data['laps'] == [2340, 4469] and data['items'] == [329, 5894, 6456], data['items']
             assert len(data['speed']) == len(data['quality']) == 6293
             app.menus['Search'].invoke('Section')
-            mouse(5645, 5423)                                 # backwards works too
-            assert near('from_row', 5423) and near('to_row', 5645)
-            mouse(6513, 6705)                                 # up to the edge means the finish
-            assert app.region(6706)[1] == 6706 and '--to' not in app.section_command() and '--repeat' in app.section_command()
-            app.values['to_row'].set('6706')
-            assert app.region(6706)[1] == 6706 and 'the finish' in app.timeline_text.cget('text')
-            app.values['to_row'].set('6706')
-            app.values['from_row'].set('6513')
+            mouse(5472, 5250)                                 # backwards works too
+            assert near('from_row', 5250) and near('to_row', 5472)
+            mouse(6340, 6532)                                 # up to the edge means the finish
+            assert app.region(6533)[1] == 6533 and '--to' not in app.section_command() and '--repeat' in app.section_command()
+            app.values['to_row'].set('6533')
+            assert app.region(6533)[1] == 6533 and 'the finish' in app.timeline_text.cget('text')
+            app.values['to_row'].set('6533')
+            app.values['from_row'].set('6340')
             app.values['focus'].set('')
             app.values['seconds'].set('3s')
             app.values['workers'].set('10')
@@ -87,19 +87,19 @@ def main(root_folder):
             wait(lambda: app.proc is None)
             folder = app.folder
             app.open_run(folder)
-            assert app.region(6706) and near('from_row', 6513)
+            assert app.region(6533) and near('from_row', 6340)
             assert app.goal() == 'Ending' and near('last_rows', 193), app.values['last_rows'].get()
             app.load([source])
             wait(lambda: app.timeline.data)
             app.menus['Search'].invoke('Walk back')
-            mouse(5423)
-            assert near('walk_row', 5423)
+            mouse(5250)
+            assert near('walk_row', 5250)
             app.menus['Search'].invoke('Ending')
-            mouse(6513)
+            mouse(6340)
             assert near('last_rows', 193)
             app.menus['Search'].invoke('Whole race')
-            mouse(3413)
-            assert near('last_rows', 193) and near('walk_row', 5423)
+            mouse(3240)
+            assert near('last_rows', 193) and near('walk_row', 5250)
             app.values['last_rows'].set('130')
             for text, seconds in (('0', 0), ('', 0), ('10', 600), ('1.5m', 90), ('90s', 90), ('2H', 7200)):
                 assert ui.parse_time(text) == seconds, text
@@ -155,19 +155,45 @@ def main(root_folder):
             # A new run from the best ghost is free to use another goal; the section ends by itself and says what happened.
             app.again.invoke()
             assert app.source == (folder / app.source.name).resolve() and app.source.name != 'input.rkg' and not app.locked
-            app.values['strategy'].set('Section')
-            for k, v in (('from_row', '6113'), ('to_row', '6193'), ('focus', ''), ('minutes', '0.05'), ('seconds', '0')):
+            app.values['strategy'].set('Section + carry')
+            for k, v in (('from_row', '5940'), ('to_row', '6020'), ('focus', ''), ('minutes', '0.05'), ('seconds', '0')):
                 app.values[k].set(v)
             app.start.invoke()
             wait(lambda: app.proc is None, 40)
             assert 'Finished' in app.badge.cget('text') and 'lead' in app.note.cget('text'), app.note.cget('text')
+            # Section goes on until stopped. Its attempts are lines of the table and can be exported.
+            app.load([source])
+            app.set_goal('Section')
+            wait(lambda: app.timeline.data)
+            for k, v in (('from_row', '5940'), ('to_row', '6020'), ('max_off', '30'), ('max_angle', '5')):
+                app.values[k].set(v)
+            cmd = app.section_command()
+            assert '--repeat' in cmd and '--carry' not in cmd and cmd[cmd.index('--max-off') + 1] == '30.0' and cmd[cmd.index('--max-angle') + 1] == '5.0'
+            app.start.invoke()
+            wait(lambda: app.parts and app.metrics.get('stages', 0) > 2)
+            assert app.proc                                   # past the 0.05 minutes of one search
+            app.stop.invoke()
+            wait(lambda: app.proc is None)
+            last = f'part{len(app.parts) - 1}'
+            assert app.table.exists(last) and 'Section to' in app.table.item(last, 'values')[1] and 'attempt' in app.note.cget('text')
+            app.table.selection_set(last)
+            src, r = app.selected()
+            assert src.is_file() and 'section-' in app.export_name(src, r)
+            app.export.invoke()
+            assert (Path(tmp) / 'export.rkg').read_bytes() == src.read_bytes()
+            folder = app.folder
+            app.load([source])
+            app.open_run(folder)
+            assert app.goal() == 'Section' and app.values['max_off'].get() == '30.0' and app.table.exists(last), app.goal()
+            app.values['max_off'].set('')
+            app.values['max_angle'].set('')
             # A row outside the race is reported by the search itself.
             app.load([source])
             app.values['strategy'].set('Walk back')
             app.values['walk_row'].set('9000')
             app.start.invoke()
             wait(lambda: app.proc is None, expect=True)
-            assert errors and 'Frames must be between 423 and 6696' in errors[0], errors
+            assert errors and 'Frames must be between 250 and 6523' in errors[0], errors
             errors.clear()
             print('PASSED', len(app.history), best)
         finally:

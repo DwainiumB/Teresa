@@ -36,7 +36,7 @@ def main(root):
     broken = list(frames)
     for i in range(1000, 1040):
         broken[i] = (9 + i % 2, *broken[i][1:])                # drift with only A or only B
-    assert len(illegal_frames(broken)) == 40 and illegal_frames(broken)[0] == 1002
+    assert len(illegal_frames(broken)) == 40 and illegal_frames(broken)[0] == 829
     ms = parse_rkg(data)['timeMs']
     assert not illegal_frames(decode_rkg_bytes(encode_rkg(course, character, vehicle, broken, ms))[3])
     # A ghost that already has them is refused with a reason.
@@ -48,7 +48,7 @@ def main(root):
         decode_rkg_bytes(dirty)
         raise AssertionError('accepted')
     except IllegalInputs as exc:
-        assert '40 frames (first on frame 1002)' in str(exc), exc
+        assert '40 frames (first on frame 829)' in str(exc), exc
 
     # The section search's edits.
     r = Random(4)

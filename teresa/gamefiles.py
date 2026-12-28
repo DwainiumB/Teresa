@@ -27,6 +27,13 @@ PARTS = sys._MEIPASS if FROZEN else HERE   # where the files that come with it a
 SETTINGS = os.path.join(HERE, "settings.json")
 GAME_CMD = "teresa-search game" if FROZEN else "python teresa/gamefiles.py"
 IMAGE_TYPES = (".iso", ".wbfs", ".rvz", ".wia", ".gcz", ".ciso")
+# Course files by course number (names.py). test_view3d.py checks them with real ghosts.
+FILES = ('castle_course', 'farm_course', 'kinoko_course', 'volcano_course', 'factory_course', 'shopping_course',
+         'boardcross_course', 'truck_course', 'beginner_course', 'senior_course', 'ridgehighway_course', 'treehouse_course',
+         'koopa_course', 'rainbow_course', 'desert_course', 'water_course', 'old_peach_gc', 'old_mario_gc',
+         'old_waluigi_gc', 'old_donkey_gc', 'old_falls_ds', 'old_desert_ds', 'old_garden_ds', 'old_town_ds',
+         'old_mario_sfc', 'old_obake_sfc', 'old_mario_64', 'old_sherbet_64', 'old_koopa_64', 'old_donkey_64',
+         'old_koopa_gba', 'old_heyho_gba')
 
 
 class GameError(Exception):
@@ -103,6 +110,27 @@ def _run(cmd):
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))   # no console window from the desktop app
 
 
+def kart_file(name):
+    """The bytes of Race/Kart/<name>.szs for the search viewer, or None. No search needs it, so it is only looked for when shown:
+    in the game folder, in the folder chosen under Kart models, then in the disc image the race files came from."""
+    s = load_settings()
+    copied = os.path.join(HERE, "game")
+    for root in (game_root(), s.get("kart_root"), copied):
+        p = root and os.path.join(root, "Race", "Kart", name + ".szs")
+        if p and os.path.isfile(p):
+            with open(p, "rb") as f:
+                return f.read()
+    image, tool = s.get("disc_image"), s.get("dolphin_tool")
+    if image and tool and os.path.isfile(image) and os.path.isfile(tool):
+        part = f"Race/Kart/{name}.szs"
+        _run([tool, "extract", "-q", "-p", "DATA", "-s", part, "-i", image, "-o", copied])
+        for folder, _, files in os.walk(copied):
+            if name + ".szs" in files:
+                with open(os.path.join(folder, name + ".szs"), "rb") as f:
+                    return f.read()
+    return None
+
+
 def from_image(image, tool, say=print):
     """Copy Race/Common.szs and Race/Course out of a disc image into the game folder here. Returns the root."""
     old = ("This Dolphin cannot do it (it is probably too old). Update Dolphin, or extract the disc yourself:\n"
@@ -144,6 +172,7 @@ def use(path, tool_hint=None, say=print):
             raise GameError("NEED_DOLPHIN")
         save_setting("dolphin_tool", tool)
         root = from_image(path, tool, say)
+        save_setting("disc_image", path)
     else:
         raise GameError(f"{path}: no such file or folder")
     save_setting("game_root", root)

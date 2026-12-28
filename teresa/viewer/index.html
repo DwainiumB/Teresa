@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Teresa: search viewer</title>
+<style>
+  html,body { margin:0; height:100%; background:#181818; color:#f0f0f0; font:13px/1.45 "Segoe UI",sans-serif; overflow:hidden; }
+  canvas { display:block; width:100%; height:100%; }
+  .box { position:absolute; background:rgba(24,24,24,.86); border-radius:6px; }
+  #panel { left:12px; top:12px; padding:10px 14px; width:250px; }
+  #title { font-weight:600; }
+  #big { font-size:22px; font-weight:600; margin:2px 0; font-variant-numeric:tabular-nums; }
+  .gray { color:#a8a8a8; }
+  .row { display:flex; justify-content:space-between; font-variant-numeric:tabular-nums; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:7px; }
+  #bar { left:12px; right:12px; bottom:12px; padding:8px 12px; display:flex; gap:12px; align-items:center; }
+  #bar input[type=range] { flex:1; min-width:100px; }
+  button, select { background:#2d2d2d; color:#f0f0f0; border:1px solid #505050; border-radius:4px; padding:3px 9px; font:inherit; }
+  label { display:flex; gap:5px; align-items:center; white-space:nowrap; }
+  #message { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); padding:10px 16px; max-width:460px; text-align:center; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="message" class="box">Loading…</div>
+<div id="panel" class="box" hidden>
+  <div id="title"></div>
+  <div id="note" class="gray"></div>
+  <div id="attempts">
+    <div id="big"></div>
+    <div class="row"><span><i class="dot" style="background:#4fe08a"></i>Best attempt</span><span id="speed0"></span></div>
+  </div>
+  <div class="row"><span><i class="dot" style="background:#ff5a5a"></i>Loaded ghost</span><span id="speed1"></span></div>
+  <div class="row" id="apart"><span>Distance apart</span><span id="gap"></span></div>
+  <div class="row"><span>Frame</span><span id="frame"></span></div>
+  <div class="row" id="counted"><span>Runs in this search</span><span id="runs"></span></div>
+</div>
+<div id="bar" class="box" hidden>
+  <button id="play" title="Space" style="width:34px">❚❚</button>
+  <input type="range" id="slider" min="0" max="0" step="0.5" value="0" title="Left and right arrow: one frame">
+  <select id="pace"><option value=".1">0.1×</option><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option></select>
+  <select id="mode" title="Drag to turn, scroll to zoom"><option value="behind">Behind the kart</option><option value="follow">Follow</option><option value="free">Free camera</option></select>
+  <label><input type="checkbox" id="others" checked> Other attempts</label>
+  <label><input type="checkbox" id="ghost" checked> Ghost</label>
+</div>
+<script src="three.min.js"></script>
+<script src="GLTFLoader.js"></script>
+<script src="OrbitControls.js"></script>
+<script src="SkeletonUtils.js"></script>
+<script>
+// Replays what Teresa's search is trying, from /state (watch.py). Based on web/live3d.html of the Kinoko web player.
+const $ = id => document.getElementById(id), GREEN = 0x4fe08a, RED = 0xff5a5a, UP = new THREE.Vector3(0, 1, 0);
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.outputEncoding = THREE.sRGBEncoding;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x181818);
+const camera = new THREE.PerspectiveCamera(55, 1, 10, 400000), controls = new THREE.OrbitControls(camera, $('view'));
+let dirty = true, turning = false, offset = new THREE.Vector3(0, 420, -900);   // the camera from the kart, with the kart heading along z
+controls.addEventListener('start', () => { turning = true; });
+controls.addEventListener('end', () => { turning = false; });
+controls.addEventListener('change', () => { dirty = true; if ($('mode').value !== 'free') keepOffset(); });
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); dirty = true; }
+addEventListener('resize', resize); resize();
+
+// ---------------------------------------------------------------- models
+const loader = new THREE.GLTFLoader(), load = url => new Promise((yes, no) => loader.load(url, yes, undefined, no));
+function unlit(root, tint, opacity = 1) {
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const out = [].concat(o.material).map(m => new THREE.MeshBasicMaterial({ map: m.map || null, vertexColors: !!m.vertexColors, side: m.side,
+      color: tint || 0xffffff, transparent: opacity < 1 || m.transparent, opacity, alphaTest: m.map ? .3 : 0, depthWrite: opacity >= 1, skinning: !!o.isSkinnedMesh }));
+    o.material = Array.isArray(o.material) ? out : out[0];
+    if (o.isSkinnedMesh) o.frustumCulled = false;
+  });
+  return root;
+}
+async function loadTrack(name) {
+  const at = `models/tracks/${name}/`, facts = await (await fetch(at + 'ready-1.json')).json();
+  scene.add(unlit((await load(at + 'track.glb')).scene));
+  if (facts.sky) scene.add(unlit((await load(at + 'sky.glb')).scene));
+  dirty = true;
+  const kinds = {}, d = Math.PI / 180;
+  facts.objects.forEach(o => (kinds[o.file + '|' + o.name] = kinds[o.file + '|' + o.name] || []).push(o));
+  for (const list of Object.values(kinds)) {
+    const root = (await load(at + list[0].file)).scene, all = root.children.slice();
+    const block = /^obakeblock(\d)?SFCc$/.exec(list[0].name), only = block && `obakeblock${block[1] || ''}SFC`;      // Ghost Valley's blocks share a file
+    all.forEach(c => { if (only ? c.name !== only : all.length > 1 && /(^|[-_])(low|lod|far)([-_]|$)/i.test(c.name)) root.remove(c); });
+    unlit(root).updateMatrixWorld(true);
+    const places = list.map(o => new THREE.Matrix4().compose(new THREE.Vector3(...o.place),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(...o.turn.map(t => t * d), 'ZYX')), new THREE.Vector3(...o.size.map(s => s || 1))));
+    root.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const many = new THREE.InstancedMesh(mesh.geometry, mesh.material, places.length);
+      places.forEach((m, i) => many.setMatrixAt(i, m.clone().multiply(mesh.matrixWorld)));
+      many.frustumCulled = false; scene.add(many);
+    });
+  }
+  dirty = true;
+}
+let model = null;
+async function loadKart(name) {
+  const at = `models/karts/${name}/`;
+  const [facts, kart, driver] = await Promise.all([fetch(at + 'ready-1.json').then(r => r.json()), load(at + 'kart.glb'), load(at + 'driver.glb')]);
+  model = { facts, kart, driver };
+}
+// Where Kinoko puts the wheels (KartObject::createTires, KartSuspensionPhysics), half-way through their travel.
+function wheelSpots() {
+  const { wheels, handle, vehicle } = model.facts, d = Math.PI / 180;
+  const centre = (w, mirror) => new THREE.Vector3(mirror ? -w.place[0] : w.place[0], w.place[1] - Math.cos(w.turn * d) * w.travel / 2, w.place[2] - Math.sin(w.turn * d) * w.travel / 2);
+  if (vehicle.endsWith('_bike')) {
+    const front = centre(wheels[0]);
+    if (handle && vehicle !== 'sc_bike') front.applyAxisAngle(new THREE.Vector3(1, 0, 0), handle.rake * d).add(new THREE.Vector3(...handle.position));
+    return [{ at: front, names: ['tire_f'] }, { at: centre(wheels[1]), names: ['tire_r'] }];
+  }
+  const spots = [];
+  for (let i = vehicle === 'se_kart' ? 1 : 0; i < 4; i++) {
+    if (!wheels[i >> 1].on) continue;
+    const at = centre(wheels[i >> 1], i & 1), [a, b] = at.x > 0 ? 'lr' : 'rl';
+    spots.push({ at, names: [`tire_${i < 2 ? 'f' : 'r'}${a}`, `tire_f${a}`, `tire_f${b}`] });
+  }
+  return spots;
+}
+function makeKart(tint, opacity, cone) {
+  const g = new THREE.Group();
+  if (model) {
+    const kart = THREE.SkeletonUtils.clone(model.kart.scene), driver = THREE.SkeletonUtils.clone(model.driver.scene), parts = kart.children.slice();
+    const tires = parts.filter(c => /^tire_/.test(c.name)), handle = parts.find(c => c.name === 'handle'), h = model.facts.handle;
+    parts.forEach(c => { if (c.name !== 'body' && c.name !== 'handle') kart.remove(c); });
+    wheelSpots().forEach(s => {
+      const tire = s.names.map(n => tires.find(c => c.name === n)).find(Boolean);
+      if (tire) { const c = tire.clone(); c.position.copy(s.at); kart.add(c); }
+    });
+    if (handle && h) { handle.position.fromArray(h.position); handle.rotation.x = h.rake * Math.PI / 180; }
+    g.add(kart, driver); unlit(g, tint, opacity);
+    const moves = model.driver.animations, drive = moves.find(c => /(^|:)drive$/.test(c.name)) || moves.find(c => /drive/.test(c.name) && !/handle/.test(c.name));
+    if (drive) { const m = new THREE.AnimationMixer(driver), a = m.clipAction(drive); a.play(); a.paused = true; a.time = drive.duration / 2; m.update(0); }
+  } else {                                                    // no kart files: an arrow
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(60, 200, 4), new THREE.MeshBasicMaterial({ color: tint || GREEN, transparent: opacity < 1, opacity }));
+    arrow.rotation.x = Math.PI / 2; arrow.position.y = 30; g.add(arrow);
+  }
+  if (cone) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(22, 56, 16), new THREE.MeshBasicMaterial({ color: cone }));
+    c.rotation.x = Math.PI; c.position.y = 230; g.add(c);
+  }
+  g.visible = false; scene.add(g); return g;
+}
+
+// ---------------------------------------------------------------- what is shown
+let shown = null, race = null, karts = null, lines = [], at = 0, playing = true, last = 0;
+const a = new THREE.Quaternion(), b = new THREE.Quaternion(), p = new THREE.Vector3(), q = new THREE.Vector3();
+function pose(kart, path, t, on = true) {
+  kart.visible = on && !!path;
+  if (!kart.visible) return 0;
+  const i = Math.min(Math.floor(t), path.length - 1), j = Math.min(i + 1, path.length - 1), k = t - i, u = path[i], v = path[j];
+  p.fromArray(u); q.fromArray(v);
+  kart.position.copy(p.distanceTo(q) < 1500 ? p.lerp(q, k) : p);                      // not through a respawn
+  a.fromArray(u, 3); b.fromArray(v, 3); kart.quaternion.copy(a).slerp(b, k);
+  return u[7];
+}
+function drawLines() {
+  lines.forEach(l => { scene.remove(l); l.geometry.dispose(); l.material.dispose(); }); lines = [];
+  const add = (path, color, opacity, on) => {
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path.map(v => new THREE.Vector3(v[0], v[1] + 20, v[2]))),
+      new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
+    l.visible = on; scene.add(l); lines.push(l);
+  };
+  shown.attempts.forEach((c, i) => add(c.path, GREEN, i ? .35 : 1, !i || $('others').checked));
+  add(shown.ghost, RED, 1, $('ghost').checked);
+}
+function length() { return Math.max(1, (shown.attempts[0] || { path: shown.ghost }).path.length - 1); }
+function heading(path, t) {
+  const i = Math.floor(t), u = path[Math.max(0, i - 5)], v = path[Math.min(path.length - 1, i + 6)];
+  return $('mode').value === 'behind' ? Math.atan2(v[0] - u[0], v[2] - u[2]) : 0;
+}
+let turned = 0;
+function keepOffset() { if (turning) offset = camera.position.clone().sub(controls.target).applyAxisAngle(UP, -turned); }
+function show(t) {
+  at = Math.min(Math.max(t, 0), length());
+  const best = shown.attempts[0], seen = $('ghost').checked || !best;
+  const v0 = pose(karts.best, best && best.path, at), v1 = pose(karts.ghost, shown.ghost, at, seen);
+  karts.others.forEach((k, i) => pose(k, shown.attempts[i + 1] && shown.attempts[i + 1].path, at, $('others').checked));
+  const main = best ? karts.best : karts.ghost, path = best ? best.path : shown.ghost;
+  if ($('mode').value !== 'free') {
+    turned = heading(path, at);
+    controls.target.copy(main.position).y += 80;
+    camera.position.copy(offset).applyAxisAngle(UP, turned).add(controls.target);
+  }
+  $('speed0').textContent = v0.toFixed(1); $('speed1').textContent = (seen ? v1 : shown.ghost[Math.min(Math.floor(at), shown.ghost.length - 1)][7]).toFixed(1);
+  if (best) { p.fromArray(shown.ghost[Math.min(Math.round(at), shown.ghost.length - 1)]); $('gap').textContent = p.distanceTo(q.fromArray(best.path[Math.min(Math.round(at), best.path.length - 1)])).toFixed(0); }
+  $('frame').textContent = Math.round(shown.first + at * shown.step);
+  $('slider').value = at; dirty = true;
+}
+function take(view) {
+  const moved = !shown || shown.first !== view.first || shown.step !== view.step || shown.ghost.length !== view.ghost.length;
+  shown = view;
+  const best = view.attempts[0];
+  $('attempts').hidden = $('apart').hidden = $('counted').hidden = !best;
+  $('title').textContent = view.title;
+  if (best) {
+    const gain = best.gain;
+    $('big').textContent = gain == null ? 'No gain yet' : `${gain > 0 ? '+' : ''}${gain.toFixed(3)} ms`;
+    $('big').style.color = gain > 0 ? '#4fe08a' : '#f0f0f0';
+    $('runs').textContent = view.runs.toLocaleString('en');
+  }
+  $('slider').max = length();
+  drawLines(); show(moved ? 0 : at);
+}
+let stamp = -1, building = false;
+async function poll() {
+  try {
+    const r = await fetch('state?have=' + stamp, { cache: 'no-store' });
+    if (r.status === 200) {
+      const s = await r.json(); stamp = s.stamp;
+      const now = s.track && s.track + ' ' + s.kart;
+      if (race && now && now !== race) return location.reload();                      // another track or kart: start afresh
+      if (!race && now) {
+        race = now;
+        $('message').textContent = 'Loading the track…';
+        await loadTrack(s.track);
+        if (s.kart) await loadKart(s.kart);
+        karts = { ghost: makeKart(RED, .45, RED), best: makeKart(null, 1, GREEN), others: [0, 1, 2, 3, 4].map(() => makeKart(GREEN, .25)) };
+      }
+      const ready = karts && s.view && now;
+      if (ready) take(s.view);
+      $('note').textContent = s.note;
+      $('message').textContent = s.message;
+      $('message').hidden = !!ready || !s.message;
+      $('panel').hidden = $('bar').hidden = !ready;
+    }
+    $('view').style.opacity = 1;
+  } catch (e) {
+    if (e instanceof TypeError && !/fetch/i.test(e.message)) console.error(e);
+    $('note').textContent = 'Not connected. Open this window again from Teresa.';
+  }
+  setTimeout(poll, 700);
+}
+$('slider').oninput = e => { pause(); show(+e.target.value); };
+$('others').onchange = $('ghost').onchange = () => { drawLines(); show(at); };
+$('mode').onchange = () => { offset.set(0, 420, -900); show(at); };
+function pause(on = false) { playing = on; $('play').textContent = on ? '❚❚' : '▶'; }
+$('play').onclick = e => { pause(!playing); e.target.blur(); };
+addEventListener('keydown', e => {
+  if (!shown || /SELECT/.test(e.target.tagName)) return;
+  if (e.key === ' ') pause(!playing);
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { pause(); show(Math.round(at * shown.step + (e.key === 'ArrowLeft' ? -1 : 1)) / shown.step); }
+  else return;
+  e.preventDefault();
+});
+function tick(now) {
+  const passed = Math.min(.1, (now - last) / 1000); last = now;
+  requestAnimationFrame(tick);
+  if (playing && shown && karts) { const t = at + passed * 59.94 / shown.step * $('pace').value; show(t > length() ? 0 : t); }
+  if (dirty && karts) { controls.update(); renderer.render(scene, camera); dirty = false; }
+}
+poll(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>

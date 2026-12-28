@@ -81,8 +81,8 @@ def _legal_buttons(buttons: int) -> int:
 
 
 def illegal_frames(frames):
-    """Frames, numbered like in the web viewer (GO is 413), where a ghost has inputs no controller can make."""
-    return [i + 2 for i, (buttons, trick, x, y) in enumerate(frames)
+    """Frames, counted from the start of the countdown (GO is 240), where a ghost has inputs no controller can make."""
+    return [i - COUNTDOWN_START_FRAME + 1 for i, (buttons, trick, x, y) in enumerate(frames)
             if (buttons & 8 and buttons & 3 != 3) or trick > 4 or abs(x) > 1 or abs(y) > 1]
 
 

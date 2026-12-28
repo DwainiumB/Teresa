@@ -22,7 +22,7 @@ SPEC = """
 skip = ['scipy', 'pandas', 'matplotlib', 'PIL', 'pytest', 'IPython']
 code = root + '/teresa'
 native = [(code + '/' + n, '.') for n in {native!r}]
-parts = [(root + '/worker/ksw.exe', 'worker'), (code + '/teresa.ico', 'teresa'), (root + '/docs/DESKTOP.md', 'docs')]   # both programs share these
+parts = [(root + '/worker/ksw.exe', 'worker'), (code + '/teresa.ico', 'teresa'), (code + '/viewer', 'teresa/viewer'), (root + '/docs/DESKTOP.md', 'docs')]   # both programs share these
 app = Analysis([code + '/desktop.py'], pathex=[code], binaries=native, datas=parts, hiddenimports=['_search_native'], excludes=skip)
 cli = Analysis([code + '/teresa_search.py'], pathex=[code], binaries=native, hiddenimports=['_search_native'], excludes=skip + ['tkinter'])
 gui = EXE(PYZ(app.pure), app.scripts, exclude_binaries=True, name='Teresa', icon=code + '/teresa.ico', console=False, upx=False)

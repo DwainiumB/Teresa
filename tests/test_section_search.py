@@ -1,5 +1,7 @@
 """Section search checks on the WGM ghost: python tests/test_section_search.py [KINOKO_FOLDER]  (about 20 s)"""
 import paths  # finds the app
+import json
+import math
 from pathlib import Path
 import random
 import sys
@@ -8,7 +10,7 @@ import tempfile
 import numpy as np
 
 import section_search as S
-from rkg import parse_rkg
+from rkg import decode_rkg, parse_rkg
 
 
 def main(root):
@@ -23,6 +25,15 @@ def main(root):
         for tight in (True, False):
             g = S.Gate(race, 5650, tight, 30, 100, 0)
             assert abs(g.cost(race.ref[None, g.end + 1 - g.tail:g.end + 1])[0] - g.base) < 1e-6
+        # The limits: the ghost itself always counts, a run just outside does not, one inside pays nothing for it.
+        g = S.Gate(race, 5650, True, 0, 100, 0, max_off=10, max_angle=2)
+        rows = race.ref[None, g.end + 1 - g.tail:g.end + 1].copy()
+        assert abs(g.cost(rows)[0] - g.base) < 1e-6
+        for up, counts in ((9, True), (11, False)):
+            high = rows.copy()
+            high[..., S.PYI] += up
+            assert (g.cost(high)[0] < S.BAD) == counts and (not counts or abs(g.cost(high)[0] - g.base) < 1e-6)
+        assert S.Gate(race, 5650, True, 0, 100, 0).cost(rows + np.where(np.arange(rows.shape[-1]) == S.PYI, 9, 0))[0] > g.base + 2
         # A copy of the ghost's state from n rows later is a perfect n-frame lead.
         early = S.Early(race, 5600, 2)
         fake = race.ref[None, early.end + 1 - early.tail + 2:early.end + 3]
@@ -69,9 +80,34 @@ def main(root):
             return out
         out = trial('finish', '--last', '125')
         assert parse_rkg(next(out.glob('*-best.rkg')).read_bytes())['timeMs'] <= 104983
-        out = trial('gate', '--from', '6113', '--to', '6193')
-        assert len(np.load(next(out.glob('line-*.npy')))) > S.GO + 5700
-        assert len(np.load(next(out.glob('line-*.npy')))) == S.GO + 1 + int(next(out.glob('line-*.npy')).stem[5:]) - S.FRAME   # named by viewer frame
+        # Section attempts are ghosts: the lead in the name is really there, and the old inputs follow it.
+        def attempts(out):
+            state = json.loads((out / 'checkpoint.json').read_text())
+            assert state['parts'] and not list(out.glob('*.npy'))
+            race = S.Race(ghost, 2, 64)
+            try:
+                for p in state['parts']:
+                    assert parse_rkg((out / p['file']).read_bytes())['timeMs'] == (p['ms'] or 104983) and (p['ms'] is None) == ('no-finish' in p['file'])
+                    frames = decode_rkg(str(out / p['file']))[3]
+                    line = np.array([[b, t, round(x * 7), round(y * 7)] for b, t, x, y in frames], np.int32)
+                    k = S.GO + p['frame'] - S.FRAME + 1
+                    if p['ms'] is None:
+                        assert np.array_equal(line[k:len(race.inputs) - 40], race.inputs[k:len(line)][:len(race.inputs) - 40 - k])
+                    assert abs(race.lead(race.play(line), p['frame'] - S.FRAME)[0] - p['lead']) < 1e-3, p
+                    if p['ms']:
+                        assert abs(math.ceil(race.result(np.concatenate([line, race.inputs[-40:] * 0]))[0]) - p['ms']) == 0
+            finally:
+                race.eng.close()
+            return state
+        out = trial('gate', '--from', '5940', '--to', '6020')
+        attempts(out)
+        # Until stopped: several searches, never back to a worse attempt, and a resumed run goes on from the last one.
+        out = trial('on', '--from', '5940', '--to', '6020', '--repeat', '--minutes', '.05', '--seconds', '9')
+        state = attempts(out)
+        assert state['strategy'] == 'section' and state['planner']['count']['section'] > 1
+        n = len(state['parts'])
+        assert S.main(['--resume', str(out), '--seconds', '4']) == 0
+        assert len(attempts(out)['parts']) >= n and 'could not be read' not in (out / 'search.log').read_text()
     print('PASSED')
 
 

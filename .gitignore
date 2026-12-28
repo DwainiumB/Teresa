@@ -16,6 +16,9 @@ Race/
 # Everything the searches save, including every ghost they find
 /runs/
 
+# Models for the search viewer, made from the user's game files. Never commit these.
+/models/
+
 # Results of early experiments
 /control/
 /recovery/

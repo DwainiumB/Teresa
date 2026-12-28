@@ -10,7 +10,7 @@ def colours(root):
 
     def visit(w):
         for name in ('background', 'foreground'):
-            if name in w.keys() and w.winfo_class() in ('Tk', 'Toplevel', 'Frame', 'Label', 'Canvas'):
+            if name in w.keys() and str(w.cget(name)) and w.winfo_class() in ('Tk', 'Toplevel', 'Frame', 'Label', 'Canvas'):
                 found.add(str(w.cget(name)))
         for part in root.tk.splitlist(root.tk.call('winfo', 'children', w)):
             if 'popdown' not in str(part) and '#' not in str(part):

@@ -42,7 +42,7 @@ def main(game, *dolphin):
 
         def run(*cmd, ok=True):
             p = subprocess.run([str(c) for c in cmd], cwd=root, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=150)
-            assert (p.returncode == 0) == ok, (cmd, p.stdout[-1500:], p.stderr[-1500:])
+            assert ok is None or (p.returncode == 0) == ok, (cmd, p.stdout[-1500:], p.stderr[-1500:])
             return p.stdout + p.stderr
         cli = app / 'teresa-search.exe'
         assert 'not set up' in run(cli, 'section', ghost, '--list', ok=False)
@@ -53,6 +53,9 @@ def main(game, *dolphin):
             out = app / 'runs' / mode
             run(cli, 'race', ghost, '--mode', mode, '--effort', 'quick', '--samples', '8', '--last', '200', '--out', out)
             decode_rkg(next(out.glob('*-best.rkg')))
+        said = run(cli, 'models', 20, 22, 35, ok=None)           # for the search viewer. A game folder may lack the karts
+        assert (app / 'models/tracks/old_falls_ds/track.glb').is_file() and ((app / 'models/karts/le_bike-fk/kart.glb').is_file() or 'Race/Kart' in said), said
+        assert (app / '_internal/teresa/viewer/index.html').is_file()
         report = Path(folder) / 'report.json'
         run(app / 'Teresa.exe', '--selftest', ghost, report)
         result = json.loads(report.read_text(encoding='utf-8'))

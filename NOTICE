@@ -21,3 +21,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+The search viewer (teresa/viewer) contains three.js r128 (https://threejs.org): three.min.js, GLTFLoader.js, OrbitControls.js and
+SkeletonUtils.js. It is under the MIT License with the same terms as above:
+
+Copyright (c) 2010-2021 three.js authors

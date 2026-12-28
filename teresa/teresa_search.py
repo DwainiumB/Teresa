@@ -34,6 +34,12 @@ def main():
             return cleanup.main(name)
         except (ValueError, OSError, RuntimeError) as error:
             return f'ERROR: {error}'
+    if name == 'models':                                      # for the desktop app
+        import models
+        try:
+            return models.main()
+        except Exception as error:
+            return f'ERROR: {error}'
     if name == 'game':
         import gamefiles
         return gamefiles.main()

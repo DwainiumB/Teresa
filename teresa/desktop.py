@@ -22,6 +22,8 @@ from names import CHARACTERS, COURSES, VEHICLES, ghost_name
 from refine import best_name
 from rkg import decode_rkg_bytes, illegal_frames, parse_rkg
 from section_search import FRAME
+from view3d import View3D
+from watch import Viewer
 from win import Drops, MenuBar, app_mode, title_bar, windows_dark
 
 HOME, PARTS = Path(gamefiles.HERE), Path(gamefiles.PARTS)
@@ -44,22 +46,25 @@ GOALS = {
                    ('strategy',), ('beam', 'samples', 'limit', 'dedup', 'wide')),
     'Ending': ('Deep search of the last frames. Every gain counts directly, so start here with a very fast ghost.',
                ('last_rows',), ('minutes', 'pop')),
-    'Section': ('Deep search between two frames, then carries the lead to the finish if it can.',
-                ('from_row', 'to_row'), ('minutes', 'pop', 'focus')),
+    'Section': ('Deep search between two frames until you press Stop. Each better attempt is saved as a ghost.',
+                ('from_row', 'to_row'), ('minutes', 'pop', 'focus', 'max_off', 'max_angle')),
+    'Section + carry': ('Deep search between two frames, then carries the lead to the finish if it can. Ends by itself.',
+                        ('from_row', 'to_row'), ('minutes', 'pop', 'focus', 'max_off', 'max_angle')),
     'Walk back': ('Ending first, then further and further back to the frame you choose.',
                   ('walk_row',), ('minutes', 'pop')),
     'Fastest lap': ('Deep search for one lap\'s time (a flap), not the race time. The ghost does not have to finish the race.',
                     ('lap', 'lap_rows'), ('minutes', 'pop')),
 }
 LAPS = ('Fastest', 'Lap 1', 'Lap 2', 'Lap 3')
+MIDDLE = ('Section', 'Section + carry')          # end before the finish
 SECTION = {k: v[1] + v[2] for k, v in GOALS.items() if k != 'Whole race'}
 TIPS = dict(
     strategy='Adaptive gives more time to whatever is finding gains.\nAuto repeats Beam, Refine and Recovery. The others repeat one method.',
     seconds='Total search time without pauses. Plain numbers are minutes.\nYou can also write 90s, 10m or 2h. 0 means until you press Stop.',
     last_rows='How many frames before the finish may change. 130 covers a last turn and jump.\nYou can also click the timeline.',
-    from_row='First frame that may change, numbered like in the web viewer: GO is 413.\nYou can also drag across the timeline.',
+    from_row='First frame that may change, counted from the start of the countdown: GO is 240.\nYou can also drag across the timeline.',
     to_row='Where the section ends. The grey strip under the speed line is steady ground, the best place to end.\nThe finish works too.\nThe search moves the end to a steadier frame nearby when it needs to.',
-    walk_row='How far back to go, numbered like in the web viewer: GO is 413.\nYou can also click the timeline.',
+    walk_row='How far back to go, counted from the start of the countdown: GO is 240.\nYou can also click the timeline.',
     lap='The lap whose time counts. Fastest takes the quickest lap of the ghost.',
     lap_rows='How many frames before the end of the lap may change. You can also click the timeline.\nGo back past the start of the lap to improve how it begins as well.',
     workers='Processor cores to use. Fewer keeps the computer free for other things.',
@@ -68,9 +73,11 @@ TIPS = dict(
     limit='Corrections tried per window in Recovery.',
     dedup='Diverse keeps different states apart in Beam. Legacy is the original rule.',
     wide='Wide also shifts drift, trick and item timing. Slower.',
-    minutes='Longest time for one search. It stops sooner after 4 minutes without a gain.',
+    minutes='Longest time for one search. It ends sooner after 4 minutes without a gain.\nEnding, Section and Fastest lap then go on with new random tries until you stop them.',
+    max_off='How far from the ghost\'s line the section may end, in game units. A kart is about 100 wide.\nUp to there it costs nothing, and anything further away does not count.\nEmpty: no fixed limit, but every unit costs a little time.',
+    max_angle='How many degrees the direction may differ where the section ends.\nUp to there it costs nothing, and anything more does not count.\nEmpty: no fixed limit, but every degree costs time.',
     pop='Runs per round. 4096 suits most sections.',
-    focus='Two frames such as 5863-5895. Half of all tries make bigger changes there.\nUseful for wall tricks and take-offs. Leave empty otherwise.')
+    focus='Two frames such as 5690-5722. Half of all tries make bigger changes there.\nUseful for wall tricks and take-offs. Leave empty otherwise.')
 
 
 def crossing(row):
@@ -157,18 +164,20 @@ class Tip:
 
 class Timeline:
     """The race by frame: speed, laps, landings, items, steady ground, and the part to be searched."""
-    TOP, LEFT, RIGHT = 24, 34, 12
+    TOP, LEFT, RIGHT, CLOSEST = 24, 34, 12, 60              # CLOSEST: fewest frames across when zoomed in
 
     def __init__(self, parent, app):
         self.app, self.data, self.grab, self.message = app, None, None, 'Load a ghost to see its race here.'
-        self.canvas = tk.Canvas(parent, bg=PAPER, height=230, highlightthickness=0, bd=1, relief='sunken')
+        self.shown, self.held, self.slide = (0, 1), None, None    # first and last frame in view; where the right button, or the scroll bar, was taken
+        self.canvas = tk.Canvas(parent, bg=PAPER, height=200, highlightthickness=0, bd=1, relief='sunken')
         for event, fn in (('<Configure>', lambda e: self.draw()), ('<Motion>', self.hover), ('<Leave>', lambda e: self.hover(None)),
-                          ('<Button-1>', self.press), ('<B1-Motion>', self.drag), ('<ButtonRelease-1>', self.release)):
+                          ('<Button-1>', self.press), ('<B1-Motion>', self.drag), ('<ButtonRelease-1>', self.release),
+                          ('<MouseWheel>', self.wheel), ('<Shift-MouseWheel>', self.sideways), ('<Button-3>', self.hold), ('<B3-Motion>', self.pull)):
             self.canvas.bind(event, fn)
 
     @property
     def bottom(self):
-        return self.canvas.winfo_height() - 36
+        return self.canvas.winfo_height() - 44
 
     @property
     def wide(self):
@@ -176,26 +185,66 @@ class Timeline:
 
     def set(self, data, message=''):
         self.data, self.message, self.grab = data, message, None
+        self.shown = (data['go'], data['finish']) if data else (0, 1)
+        self.app.view.show(data, self.app.course)
         self.draw()
 
     def x(self, row):
-        return self.LEFT + self.wide * (row - self.data['go']) / (self.data['finish'] - self.data['go'])
+        a, b = self.shown
+        return self.LEFT + self.wide * (row - a) / (b - a)
 
     def row(self, x):
+        a, b = self.shown
+        n = a + round((x - self.LEFT) / self.wide * (b - a))
+        return min(max(n, a), min(b, self.data['finish'] - 1))
+
+    @property
+    def zoomed(self):
+        return bool(self.data) and self.shown != (self.data['go'], self.data['finish'])
+
+    def thumb(self):
+        """Left and right end of the scroll bar's handle, at least 24 pixels apart."""
         go, end = self.data['go'], self.data['finish']
-        n = go + round((x - self.LEFT) / self.wide * (end - go))
-        return min(max(n, go), end - 1)
+        a, b = self.shown
+        size = max(24, self.wide * (b - a) / (end - go))
+        left = self.LEFT + (self.wide - size) * (a - go) / (end - go - (b - a))
+        return left, left + size
+
+    def on_bar(self, event):
+        return self.zoomed and self.bottom + 11 <= event.y <= self.bottom + 25
+
+    def scroll_to(self, x):
+        """Put the left end of the handle at x."""
+        go, end = self.data['go'], self.data['finish']
+        a, b = self.shown
+        left, right = self.thumb()
+        self.look(go + (x - self.LEFT) / max(self.wide - (right - left), 1) * (end - go - (b - a)), b - a)
+
+    def look(self, first, size):
+        """Show `size` frames from `first`, kept inside the race."""
+        go, end = self.data['go'], self.data['finish']
+        size = min(max(round(size), self.CLOSEST), end - go)
+        first = min(max(round(first), go), end - size)
+        if (first, first + size) != self.shown:
+            self.shown = first, first + size
+            self.draw()
 
     def draw(self):
         c, bottom = self.canvas, self.bottom
         c.delete('all')
+        self.app.view.choose(self.data and self.app.region(self.data['finish']))
         if not self.data:
             c.create_text(c.winfo_width() / 2, c.winfo_height() / 2, text=self.message, fill=GRAY, font=(FONT, 9), width=max(200, c.winfo_width() - 60))
             return
         d, go, end = self.data, self.data['go'], self.data['finish']
+        first, last = self.shown
+
+        def seen(row):
+            return first <= row <= last
         chosen = self.app.region(end)
-        if chosen:
-            c.create_rectangle(self.x(chosen[0]), self.TOP, max(self.x(chosen[1]), self.x(chosen[0]) + 2), bottom, fill=CHOSEN, outline='')
+        if chosen and chosen[0] <= last and chosen[1] >= first:
+            left = self.x(max(chosen[0], first))
+            c.create_rectangle(left, self.TOP, max(self.x(min(chosen[1], last)), left + 2), bottom, fill=CHOSEN, outline='')
         top = max(d['speed']) or 1
 
         def height(speed):
@@ -203,13 +252,16 @@ class Timeline:
         for speed in range(0, int(top) + 1, 40):
             c.create_line(self.LEFT, height(speed), self.LEFT + self.wide, height(speed), fill=GRID)
             c.create_text(self.LEFT - 5, height(speed), text=speed, fill=GRAY, font=(FONT, 8), anchor='e')
-        for n, row in enumerate([go, *d['laps']], 1):
-            c.create_line(self.x(row), self.TOP - 16, self.x(row), bottom, fill=LAP)
-            c.create_text(self.x(row) + 4, 10, text=f'Lap {n}', fill=FG, font=(FONT, 9), anchor='w')
+        laps = [go, *d['laps'], end + 1]
+        for n, (row, after) in enumerate(zip(laps, laps[1:]), 1):
+            if row <= last and after > first:                 # the name stays when the lap began further left
+                if row >= first:
+                    c.create_line(self.x(row), self.TOP - 16, self.x(row), bottom, fill=LAP)
+                c.create_text(self.x(max(row, first)) + 4, 10, text=f'Lap {n}', fill=FG, font=(FONT, 9), anchor='w')
         # Lowest speed per pixel, so short stops stay visible.
-        step = max(1, (end - go) // self.wide)
+        step = max(1, (last - first) // self.wide)
         points = []
-        for i in range(0, end - go, step):
+        for i in range(first - go, min(last + 1, end) - go, step):
             points += [self.x(go + i), height(min(d['speed'][i:i + step]))]
         c.create_line(*points, fill=SPEED)
         start = None
@@ -217,17 +269,23 @@ class Timeline:
             if q >= '2' and start is None:
                 start = i
             elif q < '2' and start is not None:
-                c.create_rectangle(self.x(start), bottom + 4, max(self.x(i), self.x(start) + 1), bottom + 10, fill=GROUND, outline='')
+                if start < last and i > first:
+                    left = self.x(max(start, first))
+                    c.create_rectangle(left, bottom + 4, max(self.x(min(i, last)), left + 1), bottom + 10, fill=GROUND, outline='')
                 start = None
-        for row in d['landings']:
+        for row in filter(seen, d['landings']):
             x = self.x(row)
             c.create_polygon(x - 4, self.TOP - 4, x + 4, self.TOP - 4, x, self.TOP + 3, fill=LANDING)
-        for row in d['items']:
+        for row in filter(seen, d['items']):
             x = self.x(row)
             c.create_rectangle(x - 3, bottom - 8, x + 3, bottom - 2, fill=ITEM, outline='')
         if chosen:
-            for row in chosen:
+            for row in filter(seen, chosen):
                 c.create_line(self.x(row), self.TOP, self.x(row), bottom, fill=BLUE)
+        if self.zoomed:                                       # the scroll bar
+            left, right = self.thumb()
+            c.create_rectangle(self.LEFT, bottom + 14, self.LEFT + self.wide, bottom + 22, fill=GRID, outline='')
+            c.create_rectangle(left, bottom + 14, right, bottom + 22, fill=BLUE, outline='')
         x, y = self.LEFT, self.canvas.winfo_height() - 12
         for kind, text in (('speed', 'speed'), ('ground', 'steady ground'), ('landing', 'landing'), ('item', 'item')):
             if kind == 'speed':
@@ -239,15 +297,19 @@ class Timeline:
             else:
                 c.create_rectangle(x + 3, y - 3, x + 9, y + 3, fill=ITEM, outline='')
             x = c.bbox(c.create_text(x + 17, y, text=text, fill=GRAY, font=(FONT, 9), anchor='w'))[2] + 16
+        c.create_text(self.LEFT + self.wide, y, text=f'Frames {first} to {last}. Right-drag to move, scroll out for the whole race' if self.zoomed else 'Scroll to zoom in',
+                      fill=GRAY, font=(FONT, 9), anchor='e')
 
     def hover(self, event):
         c = self.canvas
         c.delete('hover')
+        bar = event is not None and (self.slide is not None or self.on_bar(event))
+        self.app.view.point(self.row(event.x) if self.data and event and not bar else None)
         if not self.data:
             return
         self.app.timeline_text.config(text=self.app.region_text())
-        c.config(cursor='crosshair' if self.app.can_pick() else '')
-        if event is None:
+        c.config(cursor='sb_h_double_arrow' if bar else 'crosshair' if self.app.can_pick() else '')
+        if event is None or bar:
             return
         row = self.row(event.x)
         lap = 1 + sum(row >= n for n in self.data['laps'])
@@ -256,17 +318,54 @@ class Timeline:
         self.app.timeline_text.config(text=f"Frame {row}, lap {lap}, speed {self.data['speed'][row - self.data['go']]:.0f}, {ground}")
 
     def press(self, event):
-        if self.data and self.app.can_pick():
+        if self.on_bar(event):
+            left, right = self.thumb()
+            if not left <= event.x <= right:                  # beside the handle: it comes to the mouse
+                self.scroll_to(event.x - (right - left) / 2)
+                left = self.thumb()[0]
+            self.slide = event.x - left
+        elif self.data and self.app.can_pick():
             self.grab = self.row(event.x)
             self.app.pick(self.grab, self.grab)
 
     def drag(self, event):
+        if self.slide is not None and self.data:
+            self.scroll_to(event.x - self.slide)
+            return
         if self.grab is not None:
+            past = event.x - min(max(event.x, self.LEFT), self.LEFT + self.wide)
+            if past:                                          # beyond the edge: the graph moves along
+                a, b = self.shown
+                self.look(a + math.copysign(max(1, (b - a) * min(abs(past), 60) / 1200), past), b - a)
             self.app.pick(*sorted((self.grab, self.row(event.x))))
             self.hover(event)
 
     def release(self, event):
-        self.grab = None
+        self.grab = self.slide = None
+
+    def wheel(self, event):
+        """Zoom, and keep the frame under the mouse where it is."""
+        if self.data:
+            a, b = self.shown
+            part = min(max((event.x - self.LEFT) / self.wide, 0), 1)
+            size = min(max((b - a) * .8 ** (event.delta / 120), self.CLOSEST), self.data['finish'] - self.data['go'])
+            self.look(a + part * (b - a - size), size)
+            self.hover(event)
+
+    def sideways(self, event):
+        if self.data:
+            a, b = self.shown
+            self.look(a - event.delta / 120 * (b - a) / 10, b - a)
+            self.hover(event)
+
+    def hold(self, event):
+        self.held = event.x, self.shown
+
+    def pull(self, event):
+        if self.data and self.held:
+            x, (a, b) = self.held
+            self.look(a - (event.x - x) / self.wide * (b - a), b - a)
+            self.hover(event)
 
 
 class GameSetup:
@@ -378,8 +477,10 @@ class Desktop:
     def __init__(self, root):
         self.root = root
         self.source = self.folder = self.proc = self.panel = self.drops = self.lister = self.cleaner = self.simple_folder = self.sampler = self.setup_window = self.runs_window = self.guide_window = self.bar_paint = None
-        self.history, self.files, self.metrics = [], [], {}
+        self.history, self.parts, self.files, self.metrics = [], [], [], {}
         self.illegal = set()                                   # listed ghosts whose illegal inputs were not replaced yet
+        self.course = self.character = self.vehicle = 0
+        self.viewer = None                                     # the search viewer, once it was opened
         self.exact = None                                      # exact time of the loaded ghost, known once the race is read
         self.locked = self.destroyed = self.closing = self.stopped = False
         self.heartbeat = self.stamp = self.timer = 0
@@ -389,7 +490,7 @@ class Desktop:
         self.more, self.rate = False, None
         root.title('Teresa')
         root.geometry('1100x760')
-        root.minsize(1000, 600)
+        root.minsize(1040, 600)
         root.protocol('WM_DELETE_WINDOW', self.close)
         try:
             root.iconbitmap(default=str(PARTS / 'teresa/teresa.ico'))
@@ -398,6 +499,8 @@ class Desktop:
         self.look = tk.StringVar(value=gamefiles.load_settings().get('theme'))
         if self.look.get() not in THEMES:
             self.look.set(THEMES[0])
+        self.view_on = tk.BooleanVar(value=gamefiles.load_settings().get('view3d') is True)
+        self.watch_on = tk.BooleanVar(value=gamefiles.load_settings().get('watch') is True)      # still a test, so out of sight at first
         self.theme()
         self.menu()
         self.toolbar()
@@ -452,6 +555,8 @@ class Desktop:
                   lightcolor=[('disabled', BG), ('readonly', face)], darkcolor=[('disabled', BG), ('readonly', face)],
                   background=[('disabled', BG), ('active', over)], arrowcolor=[('disabled', off)],
                   selectbackground=[('readonly', face)], selectforeground=[('disabled', off), ('readonly', FG)])
+        s.configure('TCheckbutton', background=BG, indicatorbackground=face, indicatorforeground=FG, upperbordercolor=line, lowerbordercolor=line, focuscolor=BG)
+        s.map('TCheckbutton', background=[('active', BG)], indicatorbackground=[('active', over)])
         s.configure('Treeview', background=PAPER, fieldbackground=PAPER, lightcolor=PAPER, darkcolor=PAPER)
         s.map('Treeview', background=[('selected', '#0a5a9c')], foreground=[('selected', '#ffffff')])
         s.configure('Treeview.Heading', background='#2a2a2a', lightcolor='#2a2a2a', darkcolor='#2a2a2a', relief='flat', padding=(4, 2))
@@ -491,6 +596,7 @@ class Desktop:
             self.bar_paint.set(self.dark)
         if hasattr(self, 'table'):
             self.table.tag_configure('record', foreground=GREEN)
+            self.view.colors(PAPER, SPEED, GRAY, BG)
             self.timeline.draw()
             self.controls()
 
@@ -532,6 +638,9 @@ class Desktop:
         search.add_command(label='New run from best', command=when('New run from best', self.from_best))
         for name in THEMES:
             self.menus['View'].add_radiobutton(label=name, variable=self.look, value=name, command=self.set_theme)
+        self.menus['View'].add_separator()
+        self.menus['View'].add_checkbutton(label='Track in 3D', variable=self.view_on, command=self.set_view)
+        self.menus['View'].add_checkbutton(label='Watch search (test)', variable=self.watch_on, command=self.set_watch)
         self.menus['Help'].add_command(label='Guide', command=self.show_guide)
         for keys, fn in (('<Control-o>', self.browse), ('<Control-e>', lambda: self.export.invoke()), ('<F5>', lambda: self.start.invoke())):
             self.root.bind(keys, lambda e, fn=fn: fn())
@@ -549,7 +658,7 @@ class Desktop:
         self.toggle_more.pack(side='right')
         text = label(bar, 'Search')
         text.pack(side='left', padx=(2, 5))
-        self.goal_box = ttk.Combobox(bar, textvariable=self.goal_name, state='readonly', values=list(GOALS), width=11)
+        self.goal_box = ttk.Combobox(bar, textvariable=self.goal_name, state='readonly', values=list(GOALS), width=14)
         self.goal_box.pack(side='left', padx=(0, 12))
         self.goal_box.bind('<<ComboboxSelected>>', lambda e: (self.set_goal(self.goal_box.get()), self.goal_box.selection_clear()))
         for part in (text, self.goal_box):
@@ -568,7 +677,7 @@ class Desktop:
             self.field(self.main_fields, *args)
         self.field(self.main_fields, 'seconds', 'Time limit (0 = none)', 0)
         for args in (('workers', 'Processor cores', default_workers()), ('seed', 'Random seed', 0), ('minutes', 'Minutes per search', 10),
-                     ('pop', 'Tries per round', 4096), ('focus', 'Focus frames (optional)', ''), ('beam', 'Beam width', 16),
+                     ('pop', 'Tries per round', 4096), ('focus', 'Focus frames (optional)', ''), ('max_off', 'Max distance off line', ''), ('max_angle', 'Max angle off', ''), ('beam', 'Beam width', 16),
                      ('samples', 'Edits per window', 12), ('limit', 'Recovery limit', 8), ('dedup', 'Beam selection', 'Diverse', ['Diverse', 'Legacy']),
                      ('wide', 'Recovery search', 'Standard', ['Standard', 'Wide'])):
             self.field(self.more_fields, *args)
@@ -624,9 +733,17 @@ class Desktop:
         split = ttk.PanedWindow(self.root, orient='vertical')
         split.pack(fill='both', expand=True, padx=8, pady=(0, 6))
         race = tk.Frame(split)
-        split.add(race, weight=3)
-        self.timeline_text = label(race, '', GRAY)
-        self.timeline_text.pack(side='bottom', fill='x', pady=(3, 2))
+        split.add(race, weight=1)
+        line = tk.Frame(race)
+        line.pack(side='bottom', fill='x', pady=(3, 2))
+        box = self.view_box = ttk.Checkbutton(line, text='Track in 3D', variable=self.view_on, command=self.set_view)
+        box.pack(side='right')
+        Tip(box, 'Shows where on the track the chosen part is. Turn it off to have more room for the results.')
+        watch = self.watch_button = button(line, 'Watch search', self.watch, width=13)      # show_watch() packs it
+        Tip(watch, 'Opens a window with the real track and kart that replays\nwhat the search is trying, while it runs.')
+        self.timeline_text = label(line, '', GRAY)
+        self.timeline_text.pack(side='left', fill='x', expand=True)
+        self.show_watch()
         self.timeline = Timeline(race, self)
         self.timeline.canvas.pack(fill='both', expand=True)
         found = tk.Frame(split)
@@ -649,8 +766,12 @@ class Desktop:
         self.detail.pack(side='right')
         self.stage = label(row)
         self.stage.pack(side='right', padx=(0, 10))
-        box = tk.Frame(found)
-        box.pack(fill='both', expand=True)
+        self.lower = ttk.PanedWindow(found, orient='horizontal')
+        self.lower.pack(fill='both', expand=True)
+        box = tk.Frame(self.lower)
+        self.lower.add(box, weight=1)
+        self.view = View3D(self.lower, button)
+        self.show_view()
         scroll = ttk.Scrollbar(box, orient='vertical')
         scroll.pack(side='right', fill='y')
         cols = ['Found after', 'By', 'Race time', 'Step', 'Total saved']
@@ -663,6 +784,64 @@ class Desktop:
         self.table.pack(fill='both', expand=True)
         self.table.bind('<Double-1>', lambda e: self.table.identify_row(e.y) and self.save_as())
         self.table.tag_configure('record', foreground=GREEN)
+
+    def show_view(self):
+        """Put the 3D view next to the results, or take it away."""
+        shown = str(self.view.frame) in map(str, self.lower.panes())
+        if self.view_on.get() and not shown:
+            self.lower.add(self.view.frame, weight=1)
+        elif shown and not self.view_on.get():
+            self.lower.forget(self.view.frame)
+
+    def show_watch(self):
+        """The button and the menu line of the search viewer are only there while it is turned on under View."""
+        file = self.menus['File']
+        there = file.entrycget(file.index('Game files…') + 1, 'label') if file.type(file.index('Game files…') + 1) == 'command' else ''
+        if self.watch_on.get():
+            self.watch_button.pack(side='right', padx=(0, 12), after=self.view_box)
+            if there != 'Kart models…':
+                file.insert_command(file.index('Game files…') + 1, label='Kart models…', command=self.kart_files)
+        else:
+            self.watch_button.pack_forget()
+            if there == 'Kart models…':
+                file.delete('Kart models…')
+            if self.viewer:                                   # an open window then says that it is not connected
+                self.viewer.close()
+                self.viewer = None
+
+    def set_watch(self):
+        self.show_watch()
+        try:
+            gamefiles.save_setting('watch', self.watch_on.get())
+        except OSError:                                       # it still changes, but only until the app closes
+            pass
+
+    def watch(self):
+        """Open the search viewer in a window of its own."""
+        try:
+            self.viewer = self.viewer or Viewer(child)
+            self.viewer.open()
+        except OSError as exc:
+            mb.showerror('Watch search', f'The viewer could not be opened: {exc}')
+
+    def kart_files(self):
+        folder = fd.askdirectory(title='Choose an extracted game folder with Race\\Kart in it')
+        if not folder:
+            return
+        root = next((r for r in (Path(folder), Path(folder) / 'files', Path(folder) / 'DATA/files', *Path(folder).parents[:2]) if (r / 'Race/Kart').is_dir()), None)
+        if not root:
+            return mb.showerror('Kart models', 'There is no Race\\Kart in that folder.')
+        gamefiles.save_setting('kart_root', str(root))
+        if self.viewer:
+            self.viewer.failed = None
+        self.note.config(text='Kart models are taken from ' + str(root))
+
+    def set_view(self):
+        self.show_view()
+        try:
+            gamefiles.save_setting('view3d', self.view_on.get())
+        except OSError:                                       # it still changes, but only until the app closes
+            pass
 
     # ------------------------------------------------------------- settings
     def section(self):
@@ -733,11 +912,11 @@ class Desktop:
             lap = self.chosen_lap()
             a, b = (lap[1] - (get('lap_rows') or lap[1]), lap[1]) if lap else (None, None)
             return (a, b) if a is not None and FRAME <= a < b else None
-        a, b = dict(zip(GOALS, ((FRAME, finish), (finish - (get('last_rows') or finish), finish), (get('from_row'), get('to_row')),
+        a, b = dict(zip(GOALS, ((FRAME, finish), (finish - (get('last_rows') or finish), finish), (get('from_row'), get('to_row')), (get('from_row'), get('to_row')),
                                 (get('walk_row'), finish))))[goal]
         if goal == 'Ending' and self.locked and self.metrics.get('first_row'):
             a = self.metrics['first_row'] + FRAME
-        if goal == 'Section' and b is not None and self.to_finish(b, finish):
+        if goal in MIDDLE and b is not None and self.to_finish(b, finish):
             b = finish
         return (a, b) if a is not None and b is not None and FRAME <= a < b <= finish else None
 
@@ -754,7 +933,7 @@ class Desktop:
         if found:
             size = f'Frames {found[0]} to ' + ('the finish' if found[1] == self.timeline.data['finish'] else str(found[1])) + f' ({(found[1] - found[0]) / 59.94:.1f} s)'
             return 'Whole race' if goal == 'Whole race' else size
-        return {'Section': 'Drag here to choose a section', 'Walk back': 'Click here to choose how far back'}.get(goal, '')
+        return {**dict.fromkeys(MIDDLE, 'Drag here to choose a section'), 'Walk back': 'Click here to choose how far back'}.get(goal, '')
 
     def show_region(self):
         if hasattr(self, 'timeline_text'):
@@ -803,13 +982,16 @@ class Desktop:
             if b <= a:
                 raise ValueError('"To frame" must be after "From frame".')
             to_finish = data and self.to_finish(b, data['finish'])
-            cmd += ['--from', a, '--repeat'] if to_finish else ['--from', a, '--to', b, '--carry']
+            cmd += ['--from', a, '--repeat'] if to_finish else ['--from', a, '--to', b, '--repeat' if goal == 'Section' else '--carry']
+            for key, title in () if to_finish else (('max_off', 'Max distance off line'), ('max_angle', 'Max angle off')):
+                if self.values[key].get().strip() not in ('', '0'):
+                    cmd += ['--' + key.replace('_', '-'), self.number(key, title, .01, 1000 if key == 'max_off' else 180, float)]
             focus = self.values['focus'].get().strip()
             if focus:
                 try:
                     x, y = [int(n) for n in focus.replace(',', '-').split('-')]
                 except ValueError:
-                    raise ValueError('Write the focus frames as two numbers, like 5863-5895, or leave them empty.') from None
+                    raise ValueError('Write the focus frames as two numbers, like 5690-5722, or leave them empty.') from None
                 if not a <= x < y <= b:
                     raise ValueError('The focus frames must be inside the section.')
                 cmd += ['--focus', f'{x},{y}']
@@ -920,8 +1102,11 @@ class Desktop:
             return
         self.end_clean()
         self.source, h = self.files[i]
+        self.course, self.character, self.vehicle = h['course'], h['character'], h['vehicle']
+        if self.viewer:
+            self.viewer.forget()
         self.exact = None
-        self.folder, self.locked, self.history, self.metrics, self.sampler = None, False, [], {}, None
+        self.folder, self.locked, self.history, self.parts, self.metrics, self.sampler = None, False, [], [], {}, None
         self.ghost_info.config(text=', '.join((COURSES.get(h['course'], 'Unknown track'), CHARACTERS.get(h['character'], '?'),
                                                VEHICLES.get(h['vehicle'], '?'), clock(h['timeMs']))))
         self.badge.config(text='Ready', fg=FG)
@@ -1198,6 +1383,7 @@ class Desktop:
                     return None if n is None or n == 'finish' else int(n) + FRAME
                 fields = dict(workers=saved['workers'], seed=saved['seed'], minutes=saved['minutes'], pop=saved['pop'], from_row=shown(saved.get('start')),
                               to_row=shown(saved['to']), walk_row=shown(saved.get('walk')), last_rows=saved.get('last_rows'), lap_rows=saved.get('last_rows'), lap=LAPS[saved.get('lap') or 0],
+                              max_off=saved.get('max_off'), max_angle=saved.get('max_angle'),
                               focus='-'.join(str(shown(n)) for n in (saved.get('focus') or '').split(',') if n))
                 for key, value in fields.items():
                     self.values[key].set('' if value is None else value)
@@ -1205,7 +1391,10 @@ class Desktop:
                 for key, value in state['options'].items():
                     if key in self.values:
                         self.values[key].set({'wide': 'Wide' if value else 'Standard', 'dedup': str(value).title()}.get(key, value))
-            self.values['strategy'].set(state.get('strategy', 'adaptive').capitalize())
+            strategy = state.get('strategy', 'adaptive').capitalize()
+            if strategy == 'Section' and state['settings'].get('carry'):                 # saved before the two were apart
+                strategy = 'Section + carry'
+            self.values['strategy'].set(strategy)
             self.snapshot(state)
             self.badge.config(text='Saved', fg=FG)
             self.note.config(text='Settings are fixed for a saved run. Only the time limit can change.')
@@ -1254,6 +1443,8 @@ class Desktop:
             self.timer, self.heartbeat, self.stamp = seconds, 0, 0
             self.last_note = self.pending = ''
             self.sampler, self.stopped = None, False
+            if self.viewer:
+                self.viewer.forget()
             self.metrics['paused'] = False
             self.badge.config(text='Starting', fg=FG)
             self.note.config(text='Checking the ghost in Kinoko…')
@@ -1283,8 +1474,8 @@ class Desktop:
         self.send('run' if self.metrics.get('paused') else 'pause')
 
     def snapshot(self, state):
-        changed = self.history != state['history']
-        self.history = state['history']
+        changed = (self.history, self.parts) != (state['history'], state.get('parts', []))
+        self.history, self.parts = state['history'], state.get('parts', [])          # parts: section attempts, ahead in the middle
         self.metrics.update(seconds=state['seconds'], frames=state['frames'], stages=sum(state['planner']['count'].values()),
                             sections=state['sections']['turn'], ms=self.history[-1]['ms'], first_row=state.get('settings', {}).get('start'))
         self.render(changed)
@@ -1297,6 +1488,9 @@ class Desktop:
                 self.scanned()
             if self.cleaner is not None and self.cleaner.poll() is not None:
                 self.cleaned()
+            self.view.tick()
+            if self.viewer:
+                self.viewer.tick(self)
             if self.setup_window:
                 self.setup_window.poll()
             if self.proc is not None:
@@ -1356,7 +1550,8 @@ class Desktop:
         elif ended and self.last_note and not self.last_note.startswith('Searching'):
             self.note.config(text=self.last_note)
         else:
-            self.note.config(text='Saved. Export the ghost, continue this run, or start a new run from the best.' if saved
+            self.note.config(text=f"{len(self.parts)} section attempt{'s' if len(self.parts) > 1 else ''} saved, the last {self.parts[-1]['lead']:.3f} ms ahead at frame {self.parts[-1]['frame']}. No faster finish from it yet."
+                             if self.parts and not saved else 'Saved. Export the ghost, continue this run, or start a new run from the best.' if saved
                              else f'No faster {"lap" if self.goal() == "Fastest lap" else "finish"} yet. Continue this run, or load the ghost again to try something else.')
         self.render(False)
         self.controls()
@@ -1414,17 +1609,25 @@ class Desktop:
         if table:
             sel = self.table.selection()
             follow = not sel or self.table.index(sel[0]) == 0
+            lines = []
             self.table.delete(*self.table.get_children())
             for i, r in enumerate(self.history):
                 step = crossing(self.history[i - 1]) - crossing(r) if i else 0
-                self.table.insert('', 0, iid=str(i), values=(duration(r['seconds']) if i else 'Start', r['stage'].capitalize() if i else 'Your ghost',
+                lines.append((r['seconds'], str(i), (duration(r['seconds']) if i else 'Start', r['stage'].capitalize() if i else 'Your ghost',
                     clock(r['ms']), f'{step:.4f} ms' if i else '—', f'{initial - crossing(r):.4f} ms' if i else '—'),
-                    tags=('record',) if i and i == len(self.history) - 1 else ())
-            if self.history:
-                self.table.selection_set(str(len(self.history) - 1) if follow else sel[0])
+                    ('record',) if i and i == len(self.history) - 1 else ()))
+            for i, r in enumerate(self.parts):
+                lines.append((r['seconds'], f'part{i}', (duration(r['seconds']), f"Section to {r['frame']}", clock(r['ms']) if r['ms'] else 'No finish',
+                                                         f"{r['lead']:.3f} ms there", '—'), ()))
+            for _, iid, values, tags in sorted(lines, key=lambda x: x[0]):
+                self.table.insert('', 0, iid=iid, values=values, tags=tags)
+            if lines:
+                self.table.selection_set(self.table.get_children()[0] if follow or not self.table.exists(sel[0]) else sel[0])
 
     def export_name(self, src, r):
         """Such as MH-Flame-Runner-1m40s853.rkg."""
+        if 'frame' in r:                                      # a section attempt
+            return ghost_name(parse_rkg(src.read_bytes()), src.stem)
         s, ms = divmod(r['ms'], 1000)
         lap = 'flap-' if self.goal() == 'Fastest lap' else ''
         return ghost_name(parse_rkg(src.read_bytes()), f'{lap}{s // 60}m{s % 60:02d}s{ms:03d}')
@@ -1434,9 +1637,10 @@ class Desktop:
         selected = self.table.selection()
         if not selected:
             return None, None
-        r = self.history[int(selected[0])]
+        part = selected[0].startswith('part')
+        r = self.parts[int(selected[0][4:])] if part else self.history[int(selected[0])]
         src = self.folder / r['file']
-        if (src.name not in ('input.rkg', f"best-{r['ms']}.rkg", best_name(r['ms'], r.get('exact_ms', 0)))
+        if (not (part and re.fullmatch(r'section-[\w.+-]+\.rkg', src.name)) and src.name not in ('input.rkg', f"best-{r['ms']}.rkg", best_name(r['ms'], r.get('exact_ms', 0)))
                 or src.resolve().parent != self.folder.resolve()):
             mb.showerror('Export', 'This run names a file that does not belong to it.')
             return None, None
@@ -1465,6 +1669,8 @@ class Desktop:
             return
         self.end_scan()
         self.end_clean()
+        if self.viewer:
+            self.viewer.close()
         if self.setup_window and self.setup_window.drops:
             self.setup_window.drops.close()
         if self.drops:
