@@ -50,6 +50,7 @@ keeps searching an ending or a section with new random numbers, and `--seconds` 
 | Section ends are moved to steady ground (`--exact-row` turns it off) | Leads measured in the air, a drift or a boost often vanish |
 | Same line, height, heading, drift and charge, and still ahead 30 frames later (`--after`) | Early arrivals with less charge or a boost started early are fake leads |
 | `--max-off`, `--max-angle` | You decide how far from the ghost's line and direction a section may end. Up to there it is free, beyond it does not count. Without them every unit and degree costs a little time |
+| Same lap, at least the same key checkpoints, and the same checkpoint area or the one next to it | After an ultra shortcut a run can be in the right place without its checkpoint, and then the lap never counts. End the section after the checkpoint: a later one is not seen |
 | Proof: the ghost's own inputs are played after every section | Shows how far the lead really lasts |
 | `--carry`: from one whole frame up, match the ghost's state N frames early and replay its inputs N frames early | Leads under a frame bleed away. Whole frames can be carried |
 | Items stay on the ghost's frames in sections, and are free in finish searches (`--lock-items`) | Otherwise a section search just burns a mushroom early |

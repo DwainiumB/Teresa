@@ -85,7 +85,7 @@ A job is one record in shared memory:
 | `rowOfs` | Where this job's results go in the shared result table. |
 | `rowMode` | `0` writes a result row after every frame, `1` only after the last. |
 | `seg`, `segPolicy`, `laPolicy`, `hold`, `temp`, `stick`, `seed` | Only used with a driving policy (see below). |
-| `probe` | `1` also measures the distance to the nearest wall at the end. |
+| `probe` | `1` also measures the distance to the nearest wall at the end. `2` writes checkpoint entries and their exact times into the last two columns, `3` the lap and the highest key checkpoint reached in it. |
 
 An input is four 32-bit integers per frame: buttons, stick X, stick Y, trick. The sticks are the bits of a 32-bit
 float.

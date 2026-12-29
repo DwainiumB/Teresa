@@ -13,7 +13,37 @@ import section_search as S
 from rkg import decode_rkg, parse_rkg
 
 
+def with_progress(race):
+    """The ghost's rows as a section search sees them."""
+    rows = race.ref.copy()
+    rows[:, S.PROGRESS] = race.progress
+    return rows
+
+
+def checkpoints():
+    """Rainbow Road with a shortcut: laps 1 and 2 only count because the kart touches a far checkpoint on frames 893 and 1827."""
+    ghost = Path(__file__).parents[1] / 'suite-inputs/rr-rta-1-24-751.rkg'
+    race = S.Race(ghost, 2, 64)
+    try:
+        rows = with_progress(race)
+        assert np.array_equal(race.play(race.inputs, probe=3), rows, equal_nan=True) or np.array_equal(race.play(race.inputs, probe=3)[:, :19], rows[:, :19])
+        for row in range(60, race.finish - S.GO - 40):        # the ghost itself counts wherever a section may end
+            assert race.on_course(rows[None, :S.GO + row + 12], np.array([S.GO + row]), S.GO + row)[0], row + S.FRAME
+        row = 1010 - S.FRAME                                  # after the shortcut
+        missed, no_key = rows.copy(), rows.copy()
+        missed[S.GO + 893 - S.FRAME - 5:, S.COMPLETION] = rows[S.GO + 893 - S.FRAME - 5, S.COMPLETION]       # same place, far checkpoint never touched
+        no_key[:, S.PROGRESS] -= 1                            # same area, one key checkpoint short
+        goals = [S.Gate(race, row, tight, after, 100, 0) for tight in (True, False) for after in (0, 30)] + [S.Early(race, row, 0)]
+        for g in goals:
+            part = slice(g.end + 1 - g.tail, g.end + 1)
+            assert g.cost(rows[None, part])[0] < S.BAD and all(g.cost(bad[None, part])[0] >= S.BAD for bad in (missed, no_key)), g
+        assert race.keeps_checkpoints(rows, row) and not race.keeps_checkpoints(missed, row) and not race.keeps_checkpoints(no_key, row)
+    finally:
+        race.eng.close()
+
+
 def main(root):
+    checkpoints()
     ghost = next((root / 'samples/tracks/warios-gold-mine/ghosts').rglob('*104.983s_057f981.rkg'))
     race = S.Race(ghost, 8, 1024)
     try:
@@ -24,10 +54,10 @@ def main(root):
         assert goal.cost(rows[:, -45:])[0] == race.exact
         for tight in (True, False):
             g = S.Gate(race, 5650, tight, 30, 100, 0)
-            assert abs(g.cost(race.ref[None, g.end + 1 - g.tail:g.end + 1])[0] - g.base) < 1e-6
+            assert abs(g.cost(with_progress(race)[None, g.end + 1 - g.tail:g.end + 1])[0] - g.base) < 1e-6
         # The limits: the ghost itself always counts, a run just outside does not, one inside pays nothing for it.
         g = S.Gate(race, 5650, True, 0, 100, 0, max_off=10, max_angle=2)
-        rows = race.ref[None, g.end + 1 - g.tail:g.end + 1].copy()
+        rows = with_progress(race)[None, g.end + 1 - g.tail:g.end + 1]
         assert abs(g.cost(rows)[0] - g.base) < 1e-6
         for up, counts in ((9, True), (11, False)):
             high = rows.copy()
@@ -36,7 +66,7 @@ def main(root):
         assert S.Gate(race, 5650, True, 0, 100, 0).cost(rows + np.where(np.arange(rows.shape[-1]) == S.PYI, 9, 0))[0] > g.base + 2
         # A copy of the ghost's state from n rows later is a perfect n-frame lead.
         early = S.Early(race, 5600, 2)
-        fake = race.ref[None, early.end + 1 - early.tail + 2:early.end + 3]
+        fake = with_progress(race)[None, early.end + 1 - early.tail + 2:early.end + 3]
         assert abs(early.base - early.cost(fake)[0] - 2 * S.P) < 1e-6
         # Edits stay legal, stay in their window, and leave locked items alone.
         rng, A = random.Random(3), S.GO + 6165

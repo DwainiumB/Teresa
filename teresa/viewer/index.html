@@ -27,6 +27,7 @@
 <div id="panel" class="box" hidden>
   <div id="title"></div>
   <div id="note" class="gray"></div>
+  <div id="light" class="gray" hidden>Simple picture, because this browser draws without the graphics card. Turn on graphics acceleration in its settings for a smooth one.</div>
   <div id="attempts">
     <div id="big"></div>
     <div class="row"><span><i class="dot" style="background:#4fe08a"></i>Best attempt</span><span id="speed0"></span></div>
@@ -51,8 +52,16 @@
 <script>
 // Replays what Teresa's search is trying, from /state (watch.py). Based on web/live3d.html of the Kinoko web player.
 const $ = id => document.getElementById(id), GREEN = 0x4fe08a, RED = 0xff5a5a, UP = new THREE.Vector3(0, 1, 0);
-const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+// Without a graphics card the processor draws, and the search needs that. Then: a small picture, and only SHARE of the time spent on it.
+const SHARE = .08, light = (() => {
+  const gl = document.createElement('canvas').getContext('webgl'), info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+  const name = gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : '';
+  if (gl && gl.getExtension('WEBGL_lose_context')) gl.getExtension('WEBGL_lose_context').loseContext();
+  return /basic render|swiftshader|llvmpipe|softpipe|software|warp/i.test(name) || !document.createElement('canvas').getContext('webgl', { failIfMajorPerformanceCaveat: true });
+})();
+const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: !light });
+renderer.setPixelRatio(light ? .5 : Math.min(devicePixelRatio, 1.5));
+$('light').hidden = !light;
 renderer.outputEncoding = THREE.sRGBEncoding;
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x181818);
 const camera = new THREE.PerspectiveCamera(55, 1, 10, 400000), controls = new THREE.OrbitControls(camera, $('view'));
@@ -247,11 +256,18 @@ addEventListener('keydown', e => {
   else return;
   e.preventDefault();
 });
+const pixel = new Uint8Array(4);
 function tick(now) {
-  const passed = Math.min(.1, (now - last) / 1000); last = now;
-  requestAnimationFrame(tick);
+  const passed = Math.min(light ? .5 : .1, (now - last) / 1000); last = now;
+  if (!light) requestAnimationFrame(tick);
   if (playing && shown && karts) { const t = at + passed * 59.94 / shown.step * $('pace').value; show(t > length() ? 0 : t); }
   if (dirty && karts) { controls.update(); renderer.render(scene, camera); dirty = false; }
+  if (light) {
+    const gl = renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);                      // waits until the picture is done
+    const took = performance.now() - now;
+    setTimeout(() => requestAnimationFrame(() => tick(performance.now())), Math.min(1000, Math.max(100, took / SHARE * (turning ? .25 : 1))));
+  }
 }
 poll(); requestAnimationFrame(tick);
 </script>

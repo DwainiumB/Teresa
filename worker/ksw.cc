@@ -90,7 +90,7 @@ struct Job {
     f32 temp;   // segment only: <= 0 = most likely input, else sampled at this temperature
     f32 stick;
     u32 seed;   // for the sampling
-    s32 probe;  // 2 = checkpoint events in columns 18/19. 1 = also write the wall distances of the final state into its row (columns 18, 19)
+    s32 probe;  // 3 = lap and key checkpoint in column 18, on every row. 2 = checkpoint events in columns 18/19. 1 = also write the wall distances of the final state into its row (columns 18, 19)
 };
 
 static constexpr int MAX_PAGES = 4096; // 16 MiB heap / 4 KiB
@@ -695,6 +695,12 @@ static void runJob(const Job &j) {
             auto *out = rows + static_cast<size_t>(f) * ROW;
             writeRow(out);
             if (exactMs) out[19] = exactMs;
+            if (j.probe == 3) {
+                // What decides whether a lap will count (RaceManager::Player::calcCheckpoint): the lap, the
+                // highest lap so far and the highest key checkpoint in this lap. Never negative.
+                const auto &player = race->player();
+                out[18] = ((player.currentLap() + 8) * 16 + player.maxLap()) * 256 + player.maxKcp() + 1;
+            }
             // Recovery requests event rows instead of wall probes. Retain the 20-column Beam ABI.
             if (j.probe == 2 && racing && !exactMs) {
                 const auto &player = race->player();
@@ -798,7 +804,7 @@ int main(int argc, char **argv) {
 
     auto *finish = System::CourseMap::Instance()->getCheckPoint(0);
     const auto &stats = Kart::KartObjectManager::Instance()->object(0)->param()->stats();
-    printf("ready used %llu hash %016llx snap %llu row %d exact 1 checkpoints 1 driftType %d baseSpeed %.9g mtDuration %u lx %.9g lz %.9g rx %.9g rz %.9g\n", static_cast<unsigned long long>(g_used),
+    printf("ready used %llu hash %016llx snap %llu row %d exact 1 checkpoints 1 progress 1 driftType %d baseSpeed %.9g mtDuration %u lx %.9g lz %.9g rx %.9g rz %.9g\n", static_cast<unsigned long long>(g_used),
             static_cast<unsigned long long>(hashHeap()), static_cast<unsigned long long>(sizeof(Snap)), ROW,
             static_cast<int>(stats.driftType), stats.speed, stats.miniTurboDuration,
             finish->m_left.x, finish->m_left.y, finish->m_right.x, finish->m_right.y);

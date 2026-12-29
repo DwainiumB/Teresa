@@ -53,11 +53,13 @@ You can also load a ghost that does not finish. Section can search any part of i
 
 **More settings** has two limits for where the section ends: **Max distance off line** and **Max angle off**. Up to there a difference costs nothing, and anything beyond does not count. Tight limits keep leads that are easier to carry on. Left empty, there is no fixed limit, but every bit away from the line costs a little time.
 
+An attempt only counts if it is on the same lap as your ghost where the section ends, with the same key checkpoints. With an ultra shortcut, end the section just after the kart has reached the checkpoint: Teresa cannot tell whether an attempt will still reach one that comes later.
+
 ## Watch search
 
 This is still a test, so it is hidden at first. Turn on **View > Watch search (test)** to get the **Watch search** button under the graph.
 
-The button opens a window with the real track and kart. It replays the best attempts of the running search, updated about once a second: the best one in green, the loaded ghost in red, up to five others faintly. Before a search it shows the loaded ghost. It works for Ending, both kinds of Section, Walk back and Fastest lap, not yet for Whole race. Moving objects such as cars and Thwomps are not shown.
+The button opens a window with the real track and kart. It replays the best attempts of the running search, updated about once a second: the best one in green, the loaded ghost in red, up to five others faintly. Before a search it shows the loaded ghost. It works for Ending, both kinds of Section, Walk back and Fastest lap, not yet for Whole race. Moving objects such as cars and Thwomps are not shown. If your browser draws without the graphics chip, the picture is coarser and less smooth, so that the search keeps most of its speed.
 
 The models are made from your own game files the first time a track or kart is shown, and kept in the `models` folder here. They belong to Nintendo, so do not share that folder. If there is no kart model, an arrow is shown instead. The kart files are looked for in the game folder and the disc image given under **File > Game files**; **File > Kart models** picks another extracted game folder.
 

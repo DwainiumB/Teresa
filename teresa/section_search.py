@@ -44,6 +44,7 @@ XYZ = [PXI, PYI, PZI]
 BUTTONS, TRICK, X, Y = range(4)  # columns of a "line": the whole race's inputs, sticks as whole steps -7..7
 BAD = 1e6                        # cost of a run that does not count, plus how far off it was
 MAX_ROWS = 4_000_000             # rows per generation (640 MB)
+SAME_AREA = .03                  # laps: about one checkpoint area, or the width of the road
 
 
 FRAME = 240                                                   # the frame number people see for race row 0 (GO): the place of its input in the ghost file
@@ -161,6 +162,7 @@ def pos(x):
 
 
 EVENT, COMPLETION = 18, 14
+PROGRESS = 18                     # with probe 3 instead of events: the lap and the highest key checkpoint reached in it
 
 
 def lap_starts(rows, lap, line):
@@ -199,6 +201,7 @@ class Race:
         self.eng = CpuEngine(*self.combo, workers=workers, frames_cap=rows + 20000, jobs_cap=pop + 16)
         try:
             self.ref = self.play(self.inputs)
+            self.progress = self.play(self.inputs, probe=3)[:, PROGRESS]
             done = np.flatnonzero(self.ref[:, STAGE] >= 4)
             self.finished = bool(len(done))
             self.lap, self.start_row, self.start_ms = lap, GO, 0
@@ -264,13 +267,13 @@ class Race:
             raise ValueError("No checkpoint area holds the ghost on the row before the finish")
         return min(found)[1]
 
-    def play(self, line, frames=None, parent=-1, dest=-1, start=0):
+    def play(self, line, frames=None, parent=-1, dest=-1, start=0, probe=2):
         """Rows of one run of a line. A copy: the shared buffer is overwritten by the next batch."""
         stop = len(line) if frames is None else frames
         n = stop - start
         self.eng.inputs[:n] = to_raw(line[start:stop])
         j = self.eng.jobs(1)
-        j["parent"], j["dest"], j["frames"], j["probe"] = parent, dest, n, 2
+        j["parent"], j["dest"], j["frames"], j["probe"] = parent, dest, n, probe
         self.eng.run(1)
         return self.eng.rows[:n].copy()
 
@@ -284,6 +287,26 @@ class Race:
         if not len(done) or not rows[done[0], EXACT]:
             return None, None
         return float(rows[done[0], EXACT]), int(done[0])
+
+    def on_course(self, rows, f, k):
+        """Which runs (n, rows, columns), played with probe 3, stand as well as the ghost in the count of laps? f: the row of each run
+        that compares to row k of the ghost.
+
+        The lap must be the same, with at least the same key checkpoints, and the checkpoint area the same or right next to it. Only
+        then can the lap count further on. After an ultra shortcut a run can be in the right place without its checkpoint. The
+        game counts a row after the kart gets there, and a run beside the ghost's line enters an area a little sooner or later."""
+        n, ok = np.arange(len(rows)), np.zeros(len(rows), bool)
+        k = min(k + 1, len(self.ref) - 1)
+        for later in range(3):
+            at = rows[n, np.minimum(f + later, rows.shape[1] - 1)]
+            more = at[:, PROGRESS] - self.progress[k]         # key checkpoints beyond the ghost's, if the lap is the same
+            ok |= (more >= 0) & (at[:, PROGRESS] // 256 == self.progress[k] // 256) & (np.abs(at[:, COMPLETION] - self.ref[k, COMPLETION]) < SAME_AREA)
+        return ok
+
+    def keeps_checkpoints(self, rows, row):
+        """on_course for one whole run, where it passes the ghost's position on this race row."""
+        lead = self.lead(rows, row)[0]
+        return lead > -999 and bool(self.on_course(rows[None], np.array([GO + row - math.floor(lead / P)]), GO + row)[0])
 
     def lead(self, rows, row):
         """(ms ahead of the ghost at its position on this race row, distance off its line). Pure time, no penalties."""
@@ -471,7 +494,7 @@ class Gate:
         ang = np.degrees(np.arccos(np.clip((v[:, 0] * n[0] + v[:, 2] * n[1]) / np.maximum(sp, 1e-6), -1, 1)))
         charge = now[:, MTI] - base[MTI]
         drift = (now[:, DSI] != base[DSI]) | ((base[DSI] > 0) & (np.sign(now[:, HSI]) != np.sign(base[HSI])))
-        bad = bad | (lat > 600) | (hgt > 300) | ((flags(now) & RESPAWN) > 0) | (now[:, MI] != base[MI])
+        bad = bad | (lat > 600) | (hgt > 300) | ((flags(now) & RESPAWN) > 0) | (now[:, MI] != base[MI]) | ~self.race.on_course(rows, f, k)
         pen = 2.5 * pos(-charge) + 30 * drift
         face = turn(heading(now), heading(base))
         if self.max_off is not None:
@@ -518,7 +541,7 @@ class Early:
         off = (.1 * np.linalg.norm(r[:, XYZ] - b[XYZ], axis=1) + 4 * np.linalg.norm(dv, axis=1)
                + turn(heading(r), heading(b)) + 3 * np.abs(r[:, SI] - b[SI]) + .4 * pos(-charge) + .1 * pos(charge)
                + 8 * (r[:, DSI] != b[DSI]))
-        bad = ((flags(r) & RESPAWN) > 0) | (r[:, MI] != b[MI]) | ~np.isfinite(off)
+        bad = ((flags(r) & RESPAWN) > 0) | (r[:, MI] != b[MI]) | ~np.isfinite(off) | ~self.race.on_course(rows, np.full(len(rows), m), k + self.n)
         return np.where(bad, BAD, (self.row - self.n) * P + off)
 
 
@@ -687,8 +710,7 @@ class Search:
             jobs_in[:, W:] = fixed
             j = race.eng.jobs(N)
             j["parent"], j["dest"], j["frames"] = 0, -1, F
-            if race.lap:
-                j["probe"] = 2                                # exact lap crossings
+            j["probe"] = 2 if race.lap else 3 if isinstance(goal, (Gate, Early)) else 0         # exact lap crossings, or laps and checkpoints
             j["in_ofs"] = j["row_ofs"] = np.arange(N) * F
             race.eng.run(N, batch=16)
             whole = race.eng.rows[:N * F].reshape(N, F, -1)
@@ -948,14 +970,15 @@ class Session:
     def proof(self, line, row, n=0):
         """Play the ghost's own inputs after the row, n frames early. Returns (line, last row the lead holds, exact finish)."""
         full = self.shifted(line, row, n)
-        rows = self.race.play(full)
+        rows = self.race.play(full, probe=3)
         last = self.race.finish - GO - 14
         lead0, _ = self.race.lead(rows, row)
         shown, holds = [], row
         for r in range(row, last, 10):
             lead, off = self.race.lead(rows, r)
-            if lead < max(.5 * lead0, .02) or off > 40:
-                shown.append(f"{r + FRAME}: lost" if off > 40 else f"{r + FRAME}: {lead:+.1f}")
+            missed = not self.race.keeps_checkpoints(rows, r)
+            if lead < max(.5 * lead0, .02) or off > 40 or missed:
+                shown.append(f"{r + FRAME}: lost" if off > 40 else f"{r + FRAME}: checkpoint missed" if missed else f"{r + FRAME}: {lead:+.1f}")
                 break
             holds = r
             if (r - row) in (0, 30, 60, 120, 240, 480):
@@ -1005,6 +1028,8 @@ class Session:
             near = next((r for r in range(start - 1, 60, -1) if race.lead(rows, r)[1] < 40), None)
             raise ValueError(f"The run to go on from is nowhere near the ghost at frame {start + FRAME}. " + (f"Start by frame {near + 1 + FRAME}, where it still is." if near else "Choose another one."))
         self.line, self.s.own_items = line, True
+        if not race.keeps_checkpoints(race.play(line, probe=3), start - 1):
+            self.say(f"WARNING: at frame {start + FRAME} the run to go on from is not on the ghost's lap and checkpoints. Attempts count only if they put that right.")
         self.say(f"Going on from another run: at frame {start + FRAME} it is {lead:+.3f} ms ahead of the ghost, {off:.1f} units off its line.")
 
     def section_on(self, start, stop, line=None):
@@ -1017,8 +1042,12 @@ class Session:
                 best, line = gain, new
 
     def settle(self, line, row, gain):
-        rows = self.race.play(self.shifted(line, row, 0), GO + row + 12)
+        rows = self.race.play(self.shifted(line, row, 0), GO + row + 12, probe=3)
         lead, off = self.race.lead(rows, row)
+        if not self.race.keeps_checkpoints(rows, row):
+            self.say(f"   frame {row + FRAME}: no attempt has the ghost's lap and checkpoints there")
+            self.control.note = f"No attempt kept the ghost's checkpoints up to frame {row + FRAME}."
+            return line, -999., row
         self.say(f"   frame {row + FRAME}: {lead:+.3f} ms ahead, {off:.1f} units off the ghost's line (score {gain:+.3f})")
         if row not in self.kept:                              # the search itself saves only what a Gate scored
             self.keep(line, row, lead)

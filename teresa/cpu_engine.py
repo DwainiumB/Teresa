@@ -68,7 +68,7 @@ JOB_DTYPE = np.dtype([("parent", "<i4"), ("dest", "<i4"), ("frames", "<i4"), ("i
                       # the driving policy (see ksw.cc struct Job); all zero = play the given inputs
                       ("seg", "<i4"), ("seg_policy", "<i4"), ("la_policy", "<i4"), ("hold", "<i4"), ("temp", "<f4"),
                       ("stick", "<f4"), ("seed", "<u4"),
-                      ("probe", "<i4")])   # 1 = wall distances, 2 = checkpoint event and time in columns 18, 19
+                      ("probe", "<i4")])   # 1 = wall distances, 2 = checkpoint event and time in columns 18, 19, 3 = lap and key checkpoint in column 18
 CTL_BYTES = 64 + 2 * 4096   # ksw.cc struct Control
 
 
@@ -118,6 +118,8 @@ class CpuEngine:
             f = dict(zip(ready[0][0::2], ready[0][1::2]))
             if f.get('checkpoints') != '1':
                 raise RuntimeError('Rebuild worker/ksw.exe for checkpoint scoring')
+            if f.get('progress') != '1':
+                raise RuntimeError('Rebuild worker/ksw.exe for sections with checkpoints')
             if f.get('exact') != '1':
                 raise RuntimeError('Rebuild worker/ksw.exe for exact finish scoring')
             from driving import Vehicle
