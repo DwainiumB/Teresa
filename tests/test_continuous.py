@@ -30,6 +30,16 @@ def main():
         (root/'STOP').unlink()
         subprocess.run(cmd+['--resume',str(root),'--seconds','4'],check=True,timeout=15)
         after=read()
+        # A run saved before long milliseconds were timed right is timed again.
+        old=json.loads((root/'checkpoint.json').read_text())
+        right=[old['history'][i]['exact_ms'] for i in (0,-1)]
+        assert old.pop('clock')==2
+        for i in {0,len(old['history'])-1}: old['history'][i]['exact_ms']-=.25
+        (root/'checkpoint.json').write_text(json.dumps(old))
+        subprocess.run(cmd+['--resume',str(root),'--seconds','2'],check=True,timeout=15)
+        again=read()
+        assert again['clock']==2 and again['history'][0]['exact_ms']==right[0]
+        assert again['history'][len(old['history'])-1]['exact_ms']==right[1]
         assert before['options']==after['options']
         assert after['history'][:len(before['history'])]==before['history']
         assert after['frames']>before['frames'] and after['seconds']>before['seconds']

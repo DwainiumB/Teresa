@@ -17,7 +17,8 @@ import msvcrt
 import adaptive
 from cpu_engine import CpuEngine, search_session
 from cpu_beam import clock
-from refine import verified_input,verify,best_name
+from checkpoints import CLOCK
+from refine import verified_input,verify,best_name,is_best
 from rkg import parse_rkg
 from names import ghost_name
 from sections import Sections
@@ -154,21 +155,26 @@ def run(args,folder,source,run_stage):
             opts.update(rolling.options(args))
             opts["physics"]=getattr(args,"physics",True)
             opts["gates"]=getattr(args,"gates",True)
-            state=dict(version=1,strategy=os.environ.get('KINOKO_STRATEGY','adaptive') if os.environ.get('KINOKO_PANEL') else 'adaptive',options=opts,sections=dict(turn=0,bins={}),seconds=0,frames=0,
+            state=dict(version=1,clock=CLOCK,strategy=os.environ.get('KINOKO_STRATEGY','adaptive') if os.environ.get('KINOKO_PANEL') else 'adaptive',options=opts,sections=dict(turn=0,bins={}),seconds=0,frames=0,
                 history=[dict(file='input.rkg',exact_ms=initial,ms=h['timeMs'],sha256=sha256(data).hexdigest(),stage='input',seconds=0)])
         else:
             state=json.loads((folder/'checkpoint.json').read_text())
             if state.get('version')!=1: raise ValueError('Unsupported checkpoint')
             entry=state['history'][-1]
-            if entry['file'] not in ('input.rkg',f"best-{entry['ms']}.rkg",best_name(entry['ms'],entry.get('exact_ms',0))):
+            if entry['file']!='input.rkg' and not is_best(entry['file'],entry['ms']):
                 raise ValueError('Unexpected checkpoint filename')
             saved=folder/entry['file']
             data=saved.read_bytes()
             if sha256(data).hexdigest()!=entry['sha256']: raise ValueError('Checkpoint ghost has changed')
             exact=verified_input(saved,entry['ms']).exact_ms
-            if entry.get('exact_ms') is not None and entry['exact_ms']!=exact:
+            if state.get('clock')==CLOCK and entry['exact_ms']!=exact:
                 raise ValueError('Checkpoint exact finish mismatch')
             entry['exact_ms']=exact
+            if state.get('clock')!=CLOCK:                     # saved by a version that timed long milliseconds differently
+                first=state['history'][0]
+                if 'exact_ms' in first and sha256((folder/first['file']).read_bytes()).hexdigest()==first['sha256']:
+                    first['exact_ms']=verified_input(folder/first['file'],first['ms']).exact_ms
+                state['clock']=CLOCK
             # Replay available legacy records once to recover historical gains.
             for old in state['history'][:-1]:
                 if 'exact_ms' in old or old['file'] not in ('input.rkg',f"best-{old['ms']}.rkg"):

@@ -51,6 +51,11 @@ def best_name(ms, exact):
     import struct
     return f"best-{ms}-{struct.pack('>d',exact).hex()}.rkg"
 
+def is_best(name, ms):
+    """Is this a name best_name() gives? The part after the time may come from an older version, which timed long milliseconds differently."""
+    import re
+    return bool(re.fullmatch(rf'best-{ms}(-[0-9a-f]{{16}})?\.rkg', name))
+
 def verify(path, expected, expected_exact=None, *, capture=False, data=None):
     if data is not None and not capture:
         raise ValueError("Final verification must read the saved file")

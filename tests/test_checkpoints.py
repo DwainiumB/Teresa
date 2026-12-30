@@ -3,7 +3,7 @@ import paths  # finds the app
 import sys
 from pathlib import Path
 import numpy as np
-from checkpoints import events, lead
+from checkpoints import clock_time, events, lead
 from refine import CpuEngine, decode_rkg, raw_block, simulate, verify, parse_rkg
 from gates import crossing
 from test_exact import check
@@ -30,7 +30,7 @@ def run(root):
             for lap,cp,i,stamp in records:
                 delta,offset=entry_offset_ms(*ref[i-2:i][:,[2,4]].astype(np.float32),*lines[cp])
                 assert 0<offset<=1000/59.94+1e-5
-                assert ref[i,1]+offset==stamp,(lap,cp,i,stamp,offset)
+                assert clock_time(ref[i,1],offset)==stamp,(lap,cp,i,stamp,offset)
                 if cp==0 and lap>1:
                     laps.append(int(ref[i,1])+delta)
             assert len(laps)==2

@@ -120,7 +120,7 @@ class CpuEngine:
                 raise RuntimeError('Rebuild worker/ksw.exe for checkpoint scoring')
             if f.get('progress') != '1':
                 raise RuntimeError('Rebuild worker/ksw.exe for sections with checkpoints')
-            if f.get('exact') != '1':
+            if f.get('exact') != '2':
                 raise RuntimeError('Rebuild worker/ksw.exe for exact finish scoring')
             from driving import Vehicle
             if 'driftType' not in f:

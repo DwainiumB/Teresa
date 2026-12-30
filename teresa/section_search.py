@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from cpu_beam import DSI, FLI, HSI, MI, MTI, PXI, PYI, PZI, QXI, SI, STAGE, TIMER, clock, fwd, raw_block
-from checkpoints import STRIDE
+from checkpoints import CLOCK, PERIOD, STRIDE, clock_time
 from continuous import atomic, save_best
 from cpu_engine import CpuEngine, default_workers, replay_engine
 from gamefiles import HERE
@@ -181,7 +181,8 @@ def lap_starts(rows, lap, line):
     step = (now - before) / P
     ms = np.where(before + step >= 0, 1, np.where(step > 0, np.clip(np.ceil(-before / np.where(step > 0, step, 1)), 1, 17), 17))
     exact = rows[n, f, EVENT] == lap * STRIDE + 1
-    return np.where(ok, np.where(exact, rows[n, f, EXACT], rows[n, f, TIMER] + ms), np.nan), np.where(ok, f, 0)
+    side = clock_time(rows[n, f, TIMER], np.where(ms == 17, float(PERIOD), ms))       # 17 stands for the end of the frame
+    return np.where(ok, np.where(exact, rows[n, f, EXACT], side), np.nan), np.where(ok, f, 0)
 
 
 class Race:
@@ -1316,7 +1317,7 @@ def main(argv=None):
             out.mkdir(parents=True)
             data = a.ghost.read_bytes()
             (out / "input.rkg").write_bytes(data)
-            state = dict(version=1, kind="section", strategy=plan_name(a), settings=a.settings, options=dict(workers=a.workers, seed=a.seed),
+            state = dict(version=1, clock=CLOCK, kind="section", strategy=plan_name(a), settings=a.settings, options=dict(workers=a.workers, seed=a.seed),
                          history=[dict(file="input.rkg", ms=math.ceil(race.exact), exact_ms=race.exact, sha256=sha256(data).hexdigest(),
                                        stage="input", seconds=0, **(dict(no_finish=True) if race.open else {}))])
             if a.line:                                        # a copy, so that the run can be resumed
@@ -1328,6 +1329,13 @@ def main(argv=None):
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             raise ValueError("Another process is using this run") from None
+        if state.get("clock") != CLOCK:                       # saved by a version that timed long milliseconds differently
+            for e in (state["history"][0], state["history"][-1]):
+                if not e.get("no_finish"):
+                    *_, frames = decode_rkg(str(out / e["file"]))
+                    q = np.array([[b, t, round(x * 7), round(y * 7)] for b, t, x, y in list(frames) + [(0, 0, 0., 0.)] * 40], np.int32)
+                    e["exact_ms"] = race.result(q)[0]
+            state["clock"] = CLOCK
         best = state["history"][-1]
         save_best(out, (out / best["file"]).read_bytes())
         log = (out / "search.log").open("a", encoding="utf8")

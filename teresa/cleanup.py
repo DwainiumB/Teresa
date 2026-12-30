@@ -246,7 +246,8 @@ def simplify(data, out, workers=None):
         state = flags(g.ref)
         state[1:] |= state[:-1].copy()                        # an input acts on the state before it
         there = np.arange(len(g.line)) >= FIRST
-        there[g.end:] = False
+        there[min(g.end, g.count):] = False                   # nothing can be saved after the ghost's last input
+        in_air = np.append((flags(g.ref) & HOP) > 0, np.zeros(len(g.line) - g.end, bool)) & there
         ground, hop = (np.append((state & bit) > 0, np.zeros(len(g.line) - g.end, bool)) for bit in (GROUND, HOP))
         for turn in range(3):
             line, groups = g.line, []
@@ -263,6 +264,11 @@ def simplify(data, out, workers=None):
                 full, none = np.sign(x) * 7, np.zeros(len(rows), np.int32)
                 groups.append((rows, X, [full, none] if abs(x).mean() >= 3.5 else [none, full]))
             was = g.line.copy()
+            if groups:
+                g.settle(groups, tidy=True)
+            # B is held until the hop ends, also if that only moves the release.
+            buttons = g.line[:, BUTTONS].copy()
+            groups = [(rows, BUTTONS, [buttons[rows] | A | B | DRIFT, buttons[rows] | B]) for rows in stretches(racing & in_air & (buttons & B == 0))]
             if groups:
                 g.settle(groups, tidy=True)
             # Only where the buttons change less often after it.

@@ -9,6 +9,7 @@ import numpy as np
 
 import continuous
 import optimizer
+from checkpoints import clock_time
 from refine import CpuEngine, decode_rkg, raw_block, simulate, verify
 from suite import Deadline
 
@@ -20,7 +21,7 @@ def check(path, ms, reference):
         i = np.argmax(rows[:,0]>=4)
         assert i >= 2 and rows[i,1] == ms
         k, offset = reference(*rows[i-2:i][:,[2,4]].astype(np.float32),*engine.finish_line)
-        expected = ms-k+float(offset)
+        expected = float(clock_time(ms-k,offset))
         assert rows[i,19] == expected
         engine.make_slots(1)
         simulate(engine,-1,raw[None,:i],0)

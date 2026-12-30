@@ -159,6 +159,22 @@ def main(samples):
         assert r4['hold'] == len(hops) and r4['brake'] == len(brakes) and same(play((tmp / 'g.rkg').read_bytes()), base), (r4, hops, brakes)
         assert (tmp / 'g.rkg').read_bytes() == (tmp / 'c.rkg').read_bytes() and 'B held through hops' in cleanup.told('simplify', r4)
 
+        # B is held until the hop ends, although that only moves the release. This ghost lets go early in several hops.
+        early = (HOME / 'suite-inputs/rr-rta-1-24-751.rkg').read_bytes()
+        def releases(data):
+            """How often B is let go within a hop, and how many of those would not change the run if it were held."""
+            with cleanup.Ghost(data, 2) as g:
+                hop, line = (cleanup.flags(g.ref) & cleanup.HOP) > 0, g.line
+                rows = [i for i in range(rkg.GO_FRAME + 1, min(g.end, g.count)) if hop[i - 1] and hop[i] and line[i - 1, 0] & 2 and not line[i, 0] & 2]
+                tries = []
+                for i in rows:
+                    tries.append(line.copy())
+                    tries[-1][i, 0] = 11
+                return len(rows), sum(g.whole(tries)) if tries else 0
+        r5 = cleanup.simplify(early, tmp / 'h.rkg', 4)
+        assert releases(early)[1] >= 4 and r5['hold'] and releases((tmp / 'h.rkg').read_bytes())[1] == 0, r5
+        assert same(play((tmp / 'h.rkg').read_bytes()), play(early))
+
         # The command line never writes over a file.
         cmd = [sys.executable, '-B', str(HOME / 'teresa/teresa_search.py')]
         p = subprocess.run([*cmd, 'simplify', str(ghost), '--out', str(tmp / 'c.rkg')], capture_output=True, text=True)

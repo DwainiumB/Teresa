@@ -5,6 +5,35 @@ import numpy as np
 EVENT = 18
 TIME = 19
 STRIDE = 65536
+CLOCK = 2                         # how times within a millisecond are made. Saved runs of 1 (no number) are timed again
+
+
+PERIOD = np.float32(1000)/np.float32(59.94)
+OVER = float(PERIOD)-16
+
+
+def frame_start(n):
+    """Race clock at the start of a frame. The game rounds it down to a millisecond."""
+    return np.floor(np.asarray(n,np.float32)*PERIOD).astype(np.int64)
+
+
+def clock_time(base,offset):
+    """Like clockTime() in worker/ksw.cc: the time of a crossing `offset` ms into the frame that starts at `base`.
+
+    Two frames that start only 16 ms apart share a long millisecond. It is squeezed evenly into one, so that an
+    earlier crossing always gives a lower time, and the time rounded up is still the one the game shows."""
+    base,offset=np.asarray(base,float),np.asarray(offset,float)
+    n=np.ceil(base/float(PERIOD)-.02)
+    first=(offset>16)&(frame_start(n+1)-frame_start(n)==16)
+    second=(offset<=1)&(n>0)&(frame_start(n)-frame_start(np.maximum(n-1,0))==16)
+    return np.where(first,base+16+(offset-16)/(1+OVER),np.where(second,base+(OVER+offset)/(1+OVER),base+offset))
+
+
+def to_next(ms,exact):
+    """How much earlier, in real ms, a run must finish to show one millisecond less."""
+    n=np.ceil((ms-17)/float(PERIOD)-.02)
+    long=n>=0 and frame_start(n)==ms-17 and frame_start(n+1)==ms-1
+    return (exact-ms+1)*(1+OVER if long else 1)
 
 
 def events(rows):

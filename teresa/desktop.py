@@ -19,7 +19,8 @@ from tkinter import filedialog as fd, messagebox as mb, ttk
 from cpu_beam import clock, default_workers
 import gamefiles
 from names import CHARACTERS, COURSES, VEHICLES, ghost_name
-from refine import best_name
+from checkpoints import to_next
+from refine import is_best
 from rkg import decode_rkg_bytes, illegal_frames, parse_rkg
 from section_search import FRAME
 from view3d import View3D
@@ -1651,9 +1652,9 @@ class Desktop:
         if open_end:
             self.stats['best'].config(text='Does not finish yet')
         elif row:
-            # The shown time is the exact one rounded up, so the next one down starts at the whole millisecond below.
+            # The shown time is the exact one rounded up. A lap is a difference of two times, so its milliseconds count as equally long.
             ms = row['ms']
-            self.stats['best'].config(text=f'Best {"lap " if flap else ""}{clock(ms)}, {crossing(row) - ms + 1:.3f} ms to {clock(ms - 1)}')
+            self.stats['best'].config(text=f'Best {"lap " if flap else ""}{clock(ms)}, {crossing(row) - ms + 1 if flap else to_next(ms, crossing(row)):.3f} ms to {clock(ms - 1)}')
         else:
             self.stats['best'].config(text='Best time')
         if self.history and self.history[0].get('no_finish'):
@@ -1720,7 +1721,7 @@ class Desktop:
         part = selected[0].startswith('part')
         r = self.parts[int(selected[0][4:])] if part else self.history[int(selected[0])]
         src = self.folder / r['file']
-        if (not (part and re.fullmatch(r'section-[\w.+-]+\.rkg', src.name)) and src.name not in ('input.rkg', f"best-{r['ms']}.rkg", best_name(r['ms'], r.get('exact_ms', 0)))
+        if (not (part and re.fullmatch(r'section-[\w.+-]+\.rkg', src.name)) and src.name != 'input.rkg' and not is_best(src.name, r['ms'])
                 or src.resolve().parent != self.folder.resolve()):
             mb.showerror('Export', 'This run names a file that does not belong to it.')
             return None, None

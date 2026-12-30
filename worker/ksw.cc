@@ -654,6 +654,24 @@ static void stepFrame(const s32 *in) {
     g_sys->calc();
 }
 
+/// The time at which a line is crossed, `offset` ms into a frame that starts at `base` on the race clock.
+///
+/// The game rounds the start of every frame down to a millisecond. When two frames then start only 16 ms apart,
+/// both the end of the first and the start of the second give the same millisecond on the clock (a "long"
+/// millisecond of about 1.68 ms). base + offset would rank a crossing in the second frame before one in the first.
+/// So that stretch is squeezed evenly into its millisecond: an earlier crossing always gives a lower time, and
+/// the time rounded up is still the one the game shows.
+static double clockTime(int base, double offset, u32 frame) {
+    constexpr float period = 1000.f/59.94f;
+    constexpr double over = double(period) - 16.0;
+    const auto start = [](u32 n) { return static_cast<u32>(static_cast<float>(n) * period); };
+    if (offset > 16.0 && start(frame + 1) - start(frame) == 16)
+        return base + 16 + (offset - 16.0) / (1.0 + over);
+    if (offset <= 1.0 && frame > 0 && start(frame) - start(frame - 1) == 16)
+        return base + (over + offset) / (1.0 + over);
+    return base + offset;
+}
+
 static bool g_slotOverflow;
 
 static void runJob(const Job &j) {
@@ -688,8 +706,11 @@ static void runJob(const Job &j) {
             const int k = map->getCheckPointEntryOffsetMs(id, pos, prev);
             const float offset = map->getCheckPointEntryOffsetExact(id, pos, prev);
             // Keep the real integer clock. Do not extrapolate across side entries.
-            exactMs = (offset > 0.f && offset <= 1000.f/59.94f && offset >= k-1 && offset <= k)
-                    ? double(ms-k) + double(offset) : double(ms);
+            constexpr float period = 1000.f/59.94f;
+            const bool plain = offset > 0.f && offset <= period && offset >= k-1 && offset <= k;
+            // A side entry gets a whole number from the game. 17 stands for the end of the frame.
+            exactMs = clockTime(ms-k, plain ? double(offset) : k == 17 ? double(period) : double(k),
+                    race->timerManager().frameCounter() - 1);
         }
         if (j.rowMode == 0) {
             auto *out = rows + static_cast<size_t>(f) * ROW;
@@ -726,7 +747,7 @@ static void runJob(const Job &j) {
                         const float offset = speed > 0.f ? dist/speed : 0.f;
                         if (offset > 0.f && offset <= period) {
                             out[18] = lap*65536 + id + 1;
-                            out[19] = out[1] + double(offset);
+                            out[19] = clockTime(static_cast<int>(out[1]), offset, race->timerManager().frameCounter() - 1);
                         }
                     }
                 }
@@ -804,7 +825,7 @@ int main(int argc, char **argv) {
 
     auto *finish = System::CourseMap::Instance()->getCheckPoint(0);
     const auto &stats = Kart::KartObjectManager::Instance()->object(0)->param()->stats();
-    printf("ready used %llu hash %016llx snap %llu row %d exact 1 checkpoints 1 progress 1 driftType %d baseSpeed %.9g mtDuration %u lx %.9g lz %.9g rx %.9g rz %.9g\n", static_cast<unsigned long long>(g_used),
+    printf("ready used %llu hash %016llx snap %llu row %d exact 2 checkpoints 1 progress 1 driftType %d baseSpeed %.9g mtDuration %u lx %.9g lz %.9g rx %.9g rz %.9g\n", static_cast<unsigned long long>(g_used),
             static_cast<unsigned long long>(hashHeap()), static_cast<unsigned long long>(sizeof(Snap)), ROW,
             static_cast<int>(stats.driftType), stats.speed, stats.miniTurboDuration,
             finish->m_left.x, finish->m_left.y, finish->m_right.x, finish->m_right.y);

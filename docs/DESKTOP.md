@@ -99,18 +99,18 @@ Searches leave many inputs that do nothing, which makes a ghost hard to read and
 - Up and down on the stick while on the ground.
 - Letting go of A.
 - Stick values in a hop other than full left, full right or neutral.
-- Letting go of B in the middle of a hop.
+- Letting go of B in a hop. B is then held until the hop ends.
 - Braking (B without a drift), with or without A. It becomes just A.
 
-The last two are only changed where the buttons then switch less often.
+Braking is only changed where the buttons then switch less often.
 
-Every change is replayed, and kept only if the kart does exactly the same on every frame up to the finish. It usually takes a few seconds. The time does not change.
+Every change is replayed, and kept only if the kart does exactly the same on every frame up to the finish. The stick still turns the kart a little in the air, so many stick values in hops have to stay as they are. It usually takes a few seconds. The time does not change.
 
 Both this and the repair compare runs in Kinoko only. Play the ghost in Dolphin before you share it.
 
 ## Reading the results
 
-- The numbers are in the status bar. Best shows how much is missing to the next whole millisecond, also before a search starts.
+- The numbers are in the status bar. Best shows how much is missing to the next whole millisecond, also before a search starts. That can be up to 1.68 ms, because the game rounds the start of every frame down and some milliseconds on its clock last longer than others.
 - While one of the deep searches runs, the progress bar shows how far the current search is. "Tries count" is the share of runs that finish the section properly.
 - A best score at a frame is a lead in the middle of the race. It is not a faster finish yet.
 - Every listed ghost was replayed in Kinoko to its time. That does not check it in Dolphin.

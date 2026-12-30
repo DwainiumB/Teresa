@@ -136,7 +136,12 @@ def main(root):
         state = attempts(out)
         assert state['strategy'] == 'section' and state['planner']['count']['section'] > 1
         n = len(state['parts'])
+        right = state['history'][0]['exact_ms']
+        assert state.pop('clock') == 2                        # as saved before long milliseconds were timed right
+        state['history'][0]['exact_ms'] -= .25
+        (out / 'checkpoint.json').write_text(json.dumps(state))
         assert S.main(['--resume', str(out), '--seconds', '4']) == 0
+        assert json.loads((out / 'checkpoint.json').read_text())['history'][0]['exact_ms'] == right
         assert len(attempts(out)['parts']) >= n and 'could not be read' not in (out / 'search.log').read_text()
         # On from that attempt: its inputs come first, and the lead is still the one over the ghost.
         part = attempts(out)['parts'][-1]
